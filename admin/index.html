@@ -610,7 +610,6 @@
       </div>
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
         <span class="px-status" id="dbStatusBadge" title="PostgreSQL"><i style="width:7px;height:7px;border-radius:50%;background:currentColor"></i><span id="dbStatusText">PostgreSQL...</span></span>
-        <button class="btn-line" id="uploadLocalBtn" type="button" style="display:none" onclick="uploadLocalLeadsToPostgres()"><svg class="i sm"><use href="#i-upload"/></svg><span data-t="uploadLocalBtn"></span><span class="pill-count" id="localUploadCount" style="display:none;margin-inline-start:4px"></span></button>
         <label class="btn-line" id="importCsvBtn"><svg class="i sm"><use href="#i-download"/></svg><span data-t="importCsvBtn"></span><input type="file" accept=".csv,.tsv,.txt" onchange="importSheetCSV(event)" hidden></label>
         <button class="btn-primary" id="addBtn"><svg class="i sm"><use href="#i-plus"/></svg><span data-t="newLead"></span></button>
       </div>
@@ -2522,14 +2521,58 @@ function historyHTML(l){
     }));
   }
 
-  // Tri antichronologique strict (le plus récent en haut, création tout en bas)
-  list.sort((a,b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime());
+  // Clean, deduplicate repeated notes, noise events, and rapid duplicate calls
+  const seenNotes = new Set();
+  const seenCalls = new Set();
+  const cleanedList = [];
+  let sawCreation = false;
 
-  if (!list.length) {
+  const chronological = [...list].sort((a, b) => new Date(a.created_at || 0).getTime() - new Date(b.created_at || 0).getTime());
+  for (const ev of chronological) {
+    const rawNote = String(ev.note || '').trim();
+    const cleanSegs = [];
+    const seenSegsInNote = new Set();
+    for (const seg of rawNote.split('|')) {
+      const s = seg.trim();
+      if (!s) continue;
+      if (/^إعادة إرسال طلب/i.test(s)) continue;
+      if (/^Nouvelle soumission avec le même numéro$/i.test(s)) continue;
+      if (/^Importé\s*\(/i.test(s)) continue;
+      if (seenSegsInNote.has(s)) continue;
+      seenSegsInNote.add(s);
+      cleanSegs.push(s);
+    }
+    const cleanNoteStr = cleanSegs.join(' | ');
+
+    if (ev.type === 'creation') {
+      if (sawCreation) continue;
+      sawCreation = true;
+      cleanSegs.forEach(s => seenNotes.add(s));
+      cleanedList.push({ ...ev, note: cleanNoteStr });
+    } else if (ev.type === 'note') {
+      const freshSegs = cleanSegs.filter(s => !seenNotes.has(s));
+      if (!freshSegs.length) continue;
+      freshSegs.forEach(s => seenNotes.add(s));
+      cleanedList.push({ ...ev, note: freshSegs.join(' | ') });
+    } else if (ev.type === 'appel' || ev.type === 'whatsapp') {
+      const bucket = Math.floor(new Date(ev.created_at || 0).getTime() / 15000);
+      const callKey = `${ev.type}:${bucket}`;
+      if (seenCalls.has(callKey)) continue;
+      seenCalls.add(callKey);
+      cleanedList.push(ev);
+    } else {
+      cleanedList.push({ ...ev, note: cleanNoteStr });
+    }
+  }
+
+  // Tri antichronologique strict (le plus récent en haut, création tout en bas)
+  cleanedList.sort((a,b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime());
+
+  if (!cleanedList.length) {
     return `<div style="color:var(--faint);font-size:13px;padding:8px 0;">${lang === 'ar' ? 'لا يوجد سجل بعد' : 'Aucun historique'}</div>`;
   }
 
-  return list.map(ev => {
+  return cleanedList.map(ev => {
     let head = '', color = 'var(--accent)', body = '';
 
     if (ev.type === 'creation') {
@@ -2639,13 +2682,17 @@ function openDrawer(id, keepNote){
   const prevBody = $('#drawer .d-body');
   const savedScrollTop = (keepNote && isSameOpen && prevBody) ? prevBody.scrollTop : 0;
 
-  // If refreshing in background while user is typing or dictating, only refresh the timeline in-place without resetting scroll/focus
-  if (keepNote && isSameOpen && (dictating || (document.activeElement && document.activeElement.id === 'note'))) {
+  // If refreshing in background while user has drawer open, refresh timeline and state in-place without resetting scroll or focus
+  if (keepNote && isSameOpen) {
     const leadEventsOnly = events.filter(e => String(e.lead_id) === String(l.id));
     const hTitle = $('#historyCountTitle');
     const hLine = $('#drawer .timeline');
     if (hTitle) hTitle.textContent = `${t('history')} (${leadEventsOnly.length})`;
     if (hLine) hLine.innerHTML = historyHTML(l);
+    const stKey = statusToKey(l.status);
+    $('#drawer').querySelectorAll('[data-st]').forEach(b => {
+      b.classList.toggle('on', b.dataset.st === stKey);
+    });
     return;
   }
 
@@ -4072,6 +4119,10 @@ function render(){
 
 /* ================= INITIALIZATION & EVENT LISTENERS ================= */
 function init(){
+  try {
+    localStorage.removeItem('idarati_leads_db');
+    localStorage.removeItem('idarati_events_db');
+  } catch (e) {}
   loadConfig();
   checkAuth();
   setTheme(appConfig.theme || 'light');

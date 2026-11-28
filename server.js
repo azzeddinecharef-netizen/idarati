@@ -1711,6 +1711,18 @@ app.post('/api/leads/import-batch', async (req, res) => {
   }
 });
 
+// TRIGGER CORRUPTED HISTORY & DATE REPAIRS ON DEMAND (POST /api/admin/clean-history)
+app.post('/api/admin/clean-history', async (req, res) => {
+  try {
+    await cleanCorruptedHistoryAndLeads();
+    await applyPdfDateRepairs();
+    res.json({ ok: true, message: 'History and PDF dates successfully cleaned and repaired.' });
+  } catch (err) {
+    console.error('[API Clean History] Error:', err.message);
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
 // IMPORT & INJECT GOOGLE SHEET LEADS INTO DATABASE (POST /api/leads/import-sheet)
 app.post('/api/leads/import-sheet', async (req, res) => {
   try {
