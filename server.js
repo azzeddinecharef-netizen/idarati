@@ -64,26 +64,180 @@ function normalizePhone(p) {
   return String(p).replace(/[\s.\-()']/g, '').trim();
 }
 
+// Helper: Strip automated noise/resend banners and return unique note segments
+function sanitizeNoteSegments(raw) {
+  const seen = new Set();
+  const cleanList = [];
+  for (const seg of String(raw || '').split('|')) {
+    const clean = seg.trim();
+    if (!clean) continue;
+    if (/^إعادة إرسال طلب/i.test(clean)) continue;
+    if (/^Nouvelle soumission avec le même numéro$/i.test(clean)) continue;
+    if (/^Importé\s*\(/i.test(clean)) continue;
+    if (seen.has(clean)) continue;
+    seen.add(clean);
+    cleanList.push(clean);
+  }
+  return cleanList;
+}
+
 // Helper: Merge pipe-separated notes while deduplicating identical segments in order
 function mergeUniqueNotes(existingNotes, incomingNotes) {
   const seen = new Set();
   const merged = [];
   const added = [];
-  const pushSegments = (raw, isIncoming) => {
-    for (const seg of String(raw || '').split('|')) {
-      const clean = seg.trim();
-      if (!clean || seen.has(clean)) continue;
-      seen.add(clean);
-      merged.push(clean);
-      if (isIncoming) added.push(clean);
-    }
-  };
-  pushSegments(existingNotes, false);
-  pushSegments(incomingNotes, true);
+  for (const clean of sanitizeNoteSegments(existingNotes)) {
+    seen.add(clean);
+    merged.push(clean);
+  }
+  for (const clean of sanitizeNoteSegments(incomingNotes)) {
+    if (seen.has(clean)) continue;
+    seen.add(clean);
+    merged.push(clean);
+    added.push(clean);
+  }
   return {
     merged: merged.join(' | '),
     addedNote: added.join(' | ')
   };
+}
+
+/**
+ * Compute lead/event repair operations once so PostgreSQL and JSON fallback run identical logic.
+ */
+function buildHistoryCleanupPlan(leadRows, eventRows) {
+  const leadById = new Map();
+  const leadUpdates = [];
+
+  for (const l of leadRows) {
+    leadById.set(String(l.id), l);
+    let nextPhone = l.phone || '';
+    const digits = nextPhone.replace(/\D/g, '');
+    if (digits.length === 9 && /^[567]/.test(digits)) {
+      nextPhone = '0' + digits;
+    }
+    const nextNotes = sanitizeNoteSegments(l.notes).join(' | ');
+    if (nextPhone !== (l.phone || '') || nextNotes !== (l.notes || '')) {
+      leadUpdates.push({ id: l.id, phone: nextPhone, notes: nextNotes });
+    }
+  }
+
+  const eventsByLead = new Map();
+  const orderedEvents = [...eventRows].sort(
+    (a, b) => new Date(a.created_at || 0) - new Date(b.created_at || 0) || String(a.id).localeCompare(String(b.id))
+  );
+  for (const ev of orderedEvents) {
+    const lid = String(ev.lead_id || '');
+    if (!eventsByLead.has(lid)) eventsByLead.set(lid, []);
+    eventsByLead.get(lid).push(ev);
+  }
+
+  const eventUpdates = [];
+  const deleteEventIds = [];
+
+  for (const [lid, evList] of eventsByLead.entries()) {
+    const lead = leadById.get(lid);
+    const leadSource = String(lead?.source || '').toLowerCase();
+    const seenNoteSegments = new Set();
+    let keptCreation = false;
+    const lastActionTs = { appel: 0, whatsapp: 0 };
+
+    const sorted = [
+      ...evList.filter(e => e.type === 'creation'),
+      ...evList.filter(e => e.type !== 'creation')
+    ];
+
+    for (const ev of sorted) {
+      if (ev.type === 'creation') {
+        if (keptCreation) {
+          deleteEventIds.push(ev.id);
+          continue;
+        }
+        keptCreation = true;
+        const cleanSegs = sanitizeNoteSegments(ev.note);
+        cleanSegs.forEach(s => seenNoteSegments.add(s));
+        const cleanNote = (ev.note === 'Création manuelle') ? 'Création manuelle' : cleanSegs.join(' | ');
+
+        let nextAuteur = ev.auteur || 'Admin';
+        if (leadSource.includes('sheet') || leadSource.includes('csv') || leadSource.includes('import') || leadSource.includes('local')) {
+          if (nextAuteur === 'Admin' || nextAuteur === 'Import') nextAuteur = 'Google Sheets';
+        } else if (lead && leadSource !== 'direct' && leadSource !== 'dashboard' && nextAuteur === 'Admin') {
+          nextAuteur = 'Landing page';
+        }
+
+        if (cleanNote !== (ev.note || '') || nextAuteur !== (ev.auteur || '')) {
+          eventUpdates.push({ id: ev.id, note: cleanNote, auteur: nextAuteur });
+        }
+      } else if (ev.type === 'note') {
+        const unseenSegs = sanitizeNoteSegments(ev.note).filter(s => !seenNoteSegments.has(s));
+        if (!unseenSegs.length) {
+          deleteEventIds.push(ev.id);
+          continue;
+        }
+        unseenSegs.forEach(s => seenNoteSegments.add(s));
+        const mergedNote = unseenSegs.join(' | ');
+        if (mergedNote !== (ev.note || '')) {
+          eventUpdates.push({ id: ev.id, note: mergedNote, auteur: ev.auteur || 'Admin' });
+        }
+      } else if (ev.type === 'appel' || ev.type === 'whatsapp') {
+        const ts = new Date(ev.created_at || 0).getTime() || 0;
+        if (lastActionTs[ev.type] && Math.abs(ts - lastActionTs[ev.type]) <= 15000) {
+          deleteEventIds.push(ev.id);
+          continue;
+        }
+        lastActionTs[ev.type] = ts;
+      }
+    }
+  }
+
+  return { leadUpdates, eventUpdates, deleteEventIds };
+}
+
+// Auto-clean corrupted sync/history records once on startup (phones, duplicated notes, resend noise, rapid double calls)
+async function cleanCorruptedHistoryAndLeads() {
+  if (pool) {
+    const leadsRes = await pool.query('SELECT id, phone, notes, source, created_at FROM leads');
+    const eventsRes = await pool.query('SELECT id, lead_id, type, note, auteur, created_at FROM events ORDER BY created_at ASC, id ASC');
+    const plan = buildHistoryCleanupPlan(leadsRes.rows, eventsRes.rows);
+
+    for (const u of plan.leadUpdates) {
+      await pool.query('UPDATE leads SET phone = $1, notes = $2 WHERE id = $3', [u.phone, u.notes, u.id]);
+    }
+    for (const u of plan.eventUpdates) {
+      await pool.query('UPDATE events SET note = $1, auteur = $2 WHERE id = $3', [u.note, u.auteur, u.id]);
+    }
+    if (plan.deleteEventIds.length > 0) {
+      await pool.query('DELETE FROM events WHERE id = ANY($1::text[])', [plan.deleteEventIds]);
+    }
+    if (plan.leadUpdates.length || plan.eventUpdates.length || plan.deleteEventIds.length) {
+      console.log(`[DB] Auto-cleaned corrupted data: ${plan.leadUpdates.length} leads fixed, ${plan.eventUpdates.length} events cleaned, ${plan.deleteEventIds.length} duplicate/noise events deleted.`);
+    }
+  } else {
+    const fLeads = readFallbackLeads();
+    const fEvents = readFallbackEvents();
+    const plan = buildHistoryCleanupPlan(fLeads, fEvents);
+
+    if (plan.leadUpdates.length) {
+      const updById = new Map(plan.leadUpdates.map(u => [String(u.id), u]));
+      for (const l of fLeads) {
+        const u = updById.get(String(l.id));
+        if (u) { l.phone = u.phone; l.notes = u.notes; }
+      }
+      writeFallbackLeads(fLeads);
+    }
+    if (plan.eventUpdates.length || plan.deleteEventIds.length) {
+      const evUpdById = new Map(plan.eventUpdates.map(u => [String(u.id), u]));
+      const delSet = new Set(plan.deleteEventIds.map(String));
+      const cleaned = [];
+      for (const ev of fEvents) {
+        if (delSet.has(String(ev.id))) continue;
+        const u = evUpdById.get(String(ev.id));
+        if (u) { ev.note = u.note; ev.auteur = u.auteur; }
+        cleaned.push(ev);
+      }
+      writeFallbackEvents(cleaned);
+    }
+  }
 }
 
 function getDefaultPin() {
@@ -188,6 +342,9 @@ async function initDb() {
         ON CONFLICT (id) DO NOTHING
       `);
 
+      // Auto-heal any corrupted notes, missing leading 0 phones, and duplicate/noise history events
+      await cleanCorruptedHistoryAndLeads();
+
       dbConnected = true;
       dbInitError = null;
       console.log('[DB] PostgreSQL tables "leads", "events", and "users" verified/created successfully (standalone PostgreSQL mode).');
@@ -214,6 +371,7 @@ async function initDb() {
       );
     }
     console.log('[DB] Local fallback JSON database initialized at data/leads.json, data/events.json, and data/users.json');
+    await cleanCorruptedHistoryAndLeads();
   }
 }
 
@@ -329,7 +487,7 @@ async function upsertLeadsBatch(items, { defaultSource = 'import', auteurLabel =
 
     if (pool) {
       const check = await pool.query(
-        `SELECT id, phone, status, notes, company_name, activity, email, date_rappel, type_rappel, rappel_statut, tentatives
+        `SELECT id, phone, created_at, source, status, notes, company_name, activity, email, date_rappel, type_rappel, rappel_statut, tentatives
          FROM leads WHERE ${PG_PHONE_EXPR} = $1 LIMIT 1`,
         [pKey]
       );
@@ -337,6 +495,7 @@ async function upsertLeadsBatch(items, { defaultSource = 'import', auteurLabel =
         const existing = check.rows[0];
         let needUpdate = false;
         let newPhone = existing.phone || phone;
+        let newCreatedAt = existing.created_at;
         let newStatus = existing.status;
         let newNotes = existing.notes || '';
         let newCompany = existing.company_name || '';
@@ -346,6 +505,20 @@ async function upsertLeadsBatch(items, { defaultSource = 'import', auteurLabel =
         let newDueType = existing.type_rappel || null;
         let newDueStat = existing.rappel_statut || '';
         let newTentatives = existing.tentatives || 0;
+        let repairedDate = false;
+
+        // Non-destructive date repair: if CSV brings an explicit older date OR replaces broken 2026-11-28 fallback date
+        if (rawDate) {
+          const parsedNew = new Date(createdAt).getTime();
+          const existingTs = new Date(existing.created_at || 0).getTime();
+          const existingIso = isNaN(existingTs) ? '' : new Date(existingTs).toISOString();
+          const isBuggyNov28Import = existingIso.startsWith('2026-11-28T');
+          if (!isNaN(parsedNew) && (!existingTs || parsedNew < existingTs - 60000 || (isBuggyNov28Import && Math.abs(parsedNew - existingTs) > 60000))) {
+            newCreatedAt = createdAt;
+            needUpdate = true;
+            repairedDate = true;
+          }
+        }
 
         const existingDigits = String(existing.phone || '').replace(/\D/g, '');
         if (existingDigits.length === 9 && /^[567]/.test(existingDigits) && phone.startsWith('0')) {
@@ -380,11 +553,20 @@ async function upsertLeadsBatch(items, { defaultSource = 'import', auteurLabel =
         if (needUpdate) {
           await pool.query(
             `UPDATE leads
-             SET phone = $1, status = $2, notes = $3, company_name = $4, activity = $5, email = $6,
-                 date_rappel = $7, type_rappel = $8, rappel_statut = $9, tentatives = $10
-             WHERE id = $11`,
-            [newPhone, newStatus, newNotes, newCompany, newActivity, newEmail, newDue, newDueType, newDueStat, newTentatives, existing.id]
+             SET phone = $1, created_at = $2, status = $3, notes = $4, company_name = $5, activity = $6, email = $7,
+                 date_rappel = $8, type_rappel = $9, rappel_statut = $10, tentatives = $11
+             WHERE id = $12`,
+            [newPhone, newCreatedAt, newStatus, newNotes, newCompany, newActivity, newEmail, newDue, newDueType, newDueStat, newTentatives, existing.id]
           );
+          if (repairedDate) {
+            await pool.query(
+              `UPDATE events
+               SET created_at = $1,
+                   auteur = CASE WHEN auteur IN ('Admin', 'Import') THEN $2 ELSE auteur END
+               WHERE lead_id = $3 AND type = 'creation'`,
+              [newCreatedAt, String(item.auteur || auteurLabel), existing.id]
+            );
+          }
           updated++;
         } else {
           skipped++;
@@ -414,7 +596,52 @@ async function upsertLeadsBatch(items, { defaultSource = 'import', auteurLabel =
       const fallbackLeads = readFallbackLeads();
       const existing = fallbackLeads.find(l => phoneKey(l.phone) === pKey);
       if (existing) {
-        skipped++;
+        let fbUpdated = false;
+        let fbDateRepaired = false;
+        if (rawDate) {
+          const parsedNew = new Date(createdAt).getTime();
+          const existingTs = new Date(existing.created_at || 0).getTime();
+          const existingIso = isNaN(existingTs) ? '' : new Date(existingTs).toISOString();
+          const isBuggyNov28 = existingIso.startsWith('2026-11-28T');
+          if (!isNaN(parsedNew) && (!existingTs || parsedNew < existingTs - 60000 || (isBuggyNov28 && Math.abs(parsedNew - existingTs) > 60000))) {
+            existing.created_at = createdAt;
+            fbUpdated = true;
+            fbDateRepaired = true;
+          }
+        }
+        const exDigits = String(existing.phone || '').replace(/\D/g, '');
+        if (exDigits.length === 9 && /^[567]/.test(exDigits) && phone.startsWith('0')) {
+          existing.phone = phone;
+          fbUpdated = true;
+        }
+        if (rowNotes) {
+          const noteMerge = mergeUniqueNotes(existing.notes, rowNotes);
+          if (noteMerge.merged && noteMerge.merged !== (existing.notes || '').trim()) {
+            existing.notes = noteMerge.merged;
+            fbUpdated = true;
+          }
+        }
+        if (!existing.company_name && rowCompany) { existing.company_name = rowCompany; fbUpdated = true; }
+        if (!existing.activity && rowActivity) { existing.activity = rowActivity; fbUpdated = true; }
+        if (!existing.email && rowEmail) { existing.email = rowEmail; fbUpdated = true; }
+        if (fbUpdated) {
+          writeFallbackLeads(fallbackLeads);
+          if (fbDateRepaired) {
+            const fbEvents = readFallbackEvents();
+            let evChanged = false;
+            for (const ev of fbEvents) {
+              if (String(ev.lead_id) === String(existing.id) && ev.type === 'creation') {
+                ev.created_at = existing.created_at;
+                if (ev.auteur === 'Admin' || ev.auteur === 'Import') ev.auteur = String(item.auteur || auteurLabel);
+                evChanged = true;
+              }
+            }
+            if (evChanged) writeFallbackEvents(fbEvents);
+          }
+          updated++;
+        } else {
+          skipped++;
+        }
       } else {
         fallbackLeads.push({
           id: leadId, created_at: createdAt, full_name: fullName, company_name: rowCompany,
@@ -1175,16 +1402,30 @@ app.post('/api/leads/dedupe', async (req, res) => {
   }
 });
 
-// WIPE ALL LEADS & EVENTS IN POSTGRESQL (POST /api/leads/wipe-all)
+// WIPE ALL LEADS & EVENTS IN POSTGRESQL (Protected behind Admin PIN + explicit confirm token)
 app.post('/api/leads/wipe-all', async (req, res) => {
   try {
+    const pin = String(req.body?.pin || '').trim();
+    const confirm = String(req.body?.confirm || '').trim();
+    let authorized = Boolean(process.env.ADMIN_PIN && pin === process.env.ADMIN_PIN.trim());
+    if (!authorized && pin) {
+      if (pool) {
+        const uRes = await pool.query("SELECT id FROM users WHERE role = 'admin' AND active = TRUE AND pin = $1 LIMIT 1", [pin]);
+        authorized = uRes.rows.length > 0;
+      } else {
+        authorized = readFallbackUsers().some(u => u.role === 'admin' && u.active !== false && u.pin === pin);
+      }
+    }
+    if (!authorized || confirm !== 'CONFIRM_WIPE_ALL_LEADS') {
+      return res.status(403).json({ ok: false, error: 'Protected endpoint: valid Admin PIN and explicit confirmation token required.' });
+    }
     if (pool) {
       await pool.query('TRUNCATE TABLE events, leads');
     } else {
       writeFallbackLeads([]);
       writeFallbackEvents([]);
     }
-    console.log('[DB] All leads and events permanently wiped via /api/leads/wipe-all');
+    console.log('[DB] All leads and events permanently wiped via authorized /api/leads/wipe-all');
     return res.json({ ok: true, wiped: true });
   } catch (err) {
     console.error('[API Wipe All] Error:', err);

@@ -111,7 +111,7 @@
   .presets button:hover{color:var(--text)}
   .presets button.on{background:var(--accent-soft);color:var(--accent-text);font-weight:700}
   body.view-analytics .table-only{display:none !important}
-  body.view-admin .filters, body.view-admin #kpis, body.view-admin #funnel, body.view-admin #addBtn, body.view-admin #uploadLocalBtn, body.view-admin #importCsvBtn, body.view-admin #wipeDbTopBtn{display:none !important}
+  body.view-admin .filters, body.view-admin #kpis, body.view-admin #funnel, body.view-admin #addBtn, body.view-admin #uploadLocalBtn, body.view-admin #importCsvBtn{display:none !important}
 
   /* ---------- Admin pages ---------- */
   .adm{max-width:960px;width:100%;margin:18px auto 0;display:flex;flex-direction:column;gap:14px}
@@ -591,7 +591,6 @@
       <button class="nav-item" data-act="csv"><svg class="i"><use href="#i-download"/></svg><span data-t="aCsv"></span></button>
       <button class="nav-item" data-act="pdf"><svg class="i"><use href="#i-file"/></svg><span data-t="aPdf"></span></button>
       <button class="nav-item" data-act="dedupe"><svg class="i"><use href="#i-layers"/></svg><span data-t="aDedupe"></span><span class="count warn" id="dupCount"></span></button>
-      <button class="nav-item" data-act="wipe" style="color:var(--danger)"><svg class="i"><use href="#i-trash"/></svg><span data-t="aWipe"></span></button>
     </div>
     </div></div>
 
@@ -613,7 +612,6 @@
         <span class="px-status" id="dbStatusBadge" title="PostgreSQL"><i style="width:7px;height:7px;border-radius:50%;background:currentColor"></i><span id="dbStatusText">PostgreSQL...</span></span>
         <button class="btn-line" id="uploadLocalBtn" type="button" style="display:none" onclick="uploadLocalLeadsToPostgres()"><svg class="i sm"><use href="#i-upload"/></svg><span data-t="uploadLocalBtn"></span><span class="pill-count" id="localUploadCount" style="display:none;margin-inline-start:4px"></span></button>
         <label class="btn-line" id="importCsvBtn"><svg class="i sm"><use href="#i-download"/></svg><span data-t="importCsvBtn"></span><input type="file" accept=".csv,.tsv,.txt" onchange="importSheetCSV(event)" hidden></label>
-        <button class="btn-danger table-only" id="wipeDbTopBtn" type="button" onclick="wipeAllDatabaseLeads()"><svg class="i sm"><use href="#i-trash"/></svg><span data-t="wipeTopBtn"></span></button>
         <button class="btn-primary" id="addBtn"><svg class="i sm"><use href="#i-plus"/></svg><span data-t="newLead"></span></button>
       </div>
     </header>
@@ -2536,7 +2534,7 @@ function historyHTML(l){
       } else {
         head = t('evCreated');
       }
-      if (ev.note && ev.note !== 'Création manuelle' && ev.note !== 'Importé depuis Google Sheets') {
+      if (ev.note && ev.note !== 'Création manuelle' && ev.note !== 'Importé depuis Google Sheets' && !/^Importé\s*\(/i.test(ev.note) && !/^إعادة إرسال طلب/i.test(ev.note)) {
         body += `<div class="ev-note">${esc(ev.note)}</div>`;
       }
     } else if (ev.type === 'changement_statut') {
@@ -3366,14 +3364,6 @@ function renderSettings(){
       </div>
     </div>
 
-    <div class="adm-card danger">
-      ${admHead('trash', t('stDanger'), '')}
-      <div class="act-row">
-        <span>${t('stWipe')}</span>
-        <button class="btn-danger" onclick="wipeAllDatabaseLeads()">${ico('trash')}${t('stWipeBtn')}</button>
-      </div>
-    </div>
-
     <div class="adm-foot">
       <span></span>
       <div class="adm-foot-btns">
@@ -3599,43 +3589,6 @@ async function uploadLocalLeadsToPostgres() {
     if (btn) btn.disabled = false;
   }
 }
-
-function wipeAllDatabaseLeads() {
-  confirmAction(
-    t('wipeTitle'),
-    t('wipeText'),
-    t('stWipeBtn'),
-    async () => {
-      try {
-        ++dbFetchSeq;
-        lastMutationAt = Date.now();
-        const res = await fetch('/api/leads/wipe-all', { method: 'POST' });
-        const json = await res.json();
-        if (!res.ok || !json || !json.ok) {
-          toast(t('tApiErr'), 5000);
-          return;
-        }
-        try {
-          localStorage.removeItem('idarati_leads_db');
-          localStorage.removeItem('idarati_events_db');
-          localStorage.removeItem('idarati_last_lead_time');
-          localStorage.removeItem('idarati_admin_cfg');
-        } catch (e) {}
-        leads = [];
-        events = [];
-        lastDbSignature = '';
-        closeDrawer();
-        updateLocalUploadBadge();
-        renderAll();
-        await loadFromDb(false, true);
-        toast(lang === 'fr' ? 'Base PostgreSQL vidée définitivement.' : 'تم حذف كل البيانات وتصفير قاعدة PostgreSQL نهائياً.', 4500);
-      } catch (e) {
-        toast(t('tApiErr'), 5000);
-      }
-    }
-  );
-}
-function clearAllLeads() { return wipeAllDatabaseLeads(); }
 
 function exportToCSV() {
   const headers = ['Date', 'Nom', 'Entreprise', 'Activité', 'Téléphone', 'Email', 'Wilaya', 'Source', 'Statut', 'Notes'];
@@ -4125,7 +4078,6 @@ function init(){
         }
       }
       else if (act === 'relay') document.querySelector('#importCsvBtn input')?.click();
-      else if (act === 'wipe') wipeAllDatabaseLeads();
     };
   });
 
