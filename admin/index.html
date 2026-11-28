@@ -111,7 +111,7 @@
   .presets button:hover{color:var(--text)}
   .presets button.on{background:var(--accent-soft);color:var(--accent-text);font-weight:700}
   body.view-analytics .table-only{display:none !important}
-  body.view-admin .filters, body.view-admin #kpis, body.view-admin #funnel, body.view-admin #addBtn, body.view-admin #importSheetBtn, body.view-admin #uploadLocalBtn, body.view-admin #importCsvBtn{display:none !important}
+  body.view-admin .filters, body.view-admin #kpis, body.view-admin #funnel, body.view-admin #addBtn, body.view-admin #uploadLocalBtn, body.view-admin #importCsvBtn, body.view-admin #wipeDbTopBtn{display:none !important}
 
   /* ---------- Admin pages ---------- */
   .adm{max-width:960px;width:100%;margin:18px auto 0;display:flex;flex-direction:column;gap:14px}
@@ -588,11 +588,10 @@
     <div class="admin-box">
       <button class="nav-item" data-view="pixel"><svg class="i"><use href="#i-target"/></svg><span data-t="vPixel"></span></button>
       <button class="nav-item" data-view="settings"><svg class="i"><use href="#i-gear"/></svg><span data-t="vSettings"></span></button>
-      <button class="nav-item" data-act="sync"><svg class="i"><use href="#i-refresh"/></svg><span data-t="aSync"></span></button>
       <button class="nav-item" data-act="csv"><svg class="i"><use href="#i-download"/></svg><span data-t="aCsv"></span></button>
       <button class="nav-item" data-act="pdf"><svg class="i"><use href="#i-file"/></svg><span data-t="aPdf"></span></button>
       <button class="nav-item" data-act="dedupe"><svg class="i"><use href="#i-layers"/></svg><span data-t="aDedupe"></span><span class="count warn" id="dupCount"></span></button>
-      <button class="nav-item" data-act="relay"><svg class="i"><use href="#i-bolt"/></svg><span data-t="aRelay"></span></button>
+      <button class="nav-item" data-act="wipe" style="color:var(--danger)"><svg class="i"><use href="#i-trash"/></svg><span data-t="aWipe"></span></button>
     </div>
     </div></div>
 
@@ -612,9 +611,9 @@
       </div>
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
         <span class="px-status" id="dbStatusBadge" title="PostgreSQL"><i style="width:7px;height:7px;border-radius:50%;background:currentColor"></i><span id="dbStatusText">PostgreSQL...</span></span>
-        <button class="btn-line" id="uploadLocalBtn" type="button" onclick="uploadLocalLeadsToPostgres()"><svg class="i sm"><use href="#i-upload"/></svg><span data-t="uploadLocalBtn"></span><span class="pill-count" id="localUploadCount" style="display:none;margin-inline-start:4px"></span></button>
+        <button class="btn-line" id="uploadLocalBtn" type="button" style="display:none" onclick="uploadLocalLeadsToPostgres()"><svg class="i sm"><use href="#i-upload"/></svg><span data-t="uploadLocalBtn"></span><span class="pill-count" id="localUploadCount" style="display:none;margin-inline-start:4px"></span></button>
         <label class="btn-line" id="importCsvBtn"><svg class="i sm"><use href="#i-download"/></svg><span data-t="importCsvBtn"></span><input type="file" accept=".csv,.tsv,.txt" onchange="importSheetCSV(event)" hidden></label>
-        <button class="btn-line" id="importSheetBtn" type="button" onclick="injectSheetLeadsToRailway()"><svg class="i sm"><use href="#i-bolt"/></svg><span data-t="importSheetBtn"></span></button>
+        <button class="btn-danger table-only" id="wipeDbTopBtn" type="button" onclick="wipeAllDatabaseLeads()"><svg class="i sm"><use href="#i-trash"/></svg><span data-t="wipeTopBtn"></span></button>
         <button class="btn-primary" id="addBtn"><svg class="i sm"><use href="#i-plus"/></svg><span data-t="newLead"></span></button>
       </div>
     </header>
@@ -753,7 +752,7 @@ const I18N = {
   ar: {
     brandSub:'إدارة المبيعات', navViews:'العرض', navAdmin:'خاص بالأدمين',
     vTable:'جدول الطلبات', vAnalytics:'التحليلات والمصادر', vPixel:'بيانات البكسل', vSettings:'إعدادات الربط والـ PIN',
-    aSync:'مزامنة Google Sheets', aCsv:'تصدير CSV', aPdf:'تحميل PDF', aDedupe:'حذف التكرارات', aRelay:'حقن الطلبات في Relay',
+    aSync:'تحديث من PostgreSQL', aCsv:'تصدير CSV', aPdf:'تحميل PDF', aDedupe:'حذف التكرارات', aRelay:'استيراد CSV', aWipe:'تصفير قاعدة البيانات',
     language:'اللغة', lightMode:'الوضع الفاتح', logout:'تسجيل الخروج',
     title:'لوحة متابعة الطلبات', subtitle:'ملفات تأسيس الشركات الواردة من صفحة الهبوط', newLead:'طلب جديد',
     searchPh:'بحث بالاسم، الهاتف، الشركة...', allStatus:'كل الحالات', allWilaya:'كل الولايات', from:'من', to:'إلى', reset:'مسح الفلاتر',
@@ -768,7 +767,7 @@ const I18N = {
     noResults:'لا توجد طلبات تطابق الفلاتر', outOfScope:'خارج نطاق هذا النموذج',
     dupWarn:'يوجد طلب آخر بنفس الاسم والشركة', source:'المصدر', received:'تاريخ الاستلام', lateWarn:'تجاوز مهلة الاتصال',
     status:'الحالة', addNote:'إضافة ملاحظة', micStart:'اكتب بالصوت', micStop:'إيقاف التسجيل', micLangTip:'لغة الإملاء: عربي / فرنسي', listening:'جاري الاستماع...', micNA:'الإملاء الصوتي يعمل على Chrome و Edge', micDenied:'اسمح للمتصفح باستخدام الميكروفون', notePh:'ما الذي اتفقتم عليه؟ موعد إعادة الاتصال؟', history:'السجل', call:'اتصال',
-    evCreated:'تم استلام الطلب عبر صفحة الهبوط', evCreatedManual:'أُضيف الطلب يدوياً',
+    evCreated:'تم استلام الطلب عبر صفحة الهبوط', evCreatedManual:'أُضيف الطلب يدوياً', evCreatedImport:'تم استيراد الطلب إلى PostgreSQL',
     nlTitle:'طلب جديد', nlSub:'أدخل بيانات العميل كما في صفحة الهبوط', fName:'الاسم واللقب', fCompany:'اسم الشركة', fPendingChk:'الشركة قيد التسمية', fActivity:'النشاط',
     fWilaya:'الولاية', fPhone:'رقم الهاتف', fSource:'المصدر', fStatus:'الحالة', fDue:'تاريخ وساعة الموعد', fNote:'ملاحظة', optional:'اختياري', choose:'اختر...',
     req:'هذا الحقل مطلوب', badPhoneMsg:'رقم جزائري من 10 أرقام يبدأ بـ 05 أو 06 أو 07', dupPhone:n=>`هذا الرقم مسجّل مسبقاً باسم «${n}»`, createLead:'إضافة الطلب', tCreated:n=>`أُضيف طلب «${n}»`,
@@ -781,7 +780,7 @@ const I18N = {
     tCall:'إعادة اتصال', tMeet:'موعد', remaining:'متبقي', overdue:'متأخر', today:'اليوم', tomorrow:'غداً', dayShort:'يوم',
     schedCallTitle:n=>`متى نعيد الاتصال بـ ${n}؟`, schedMeetTitle:n=>`تحديد موعد مع ${n}`, schedText:'اختر وقتاً سريعاً أو حدّد التاريخ والساعة بدقة.',
     q1h:'بعد ساعة', q3h:'بعد 3 ساعات', qEve:'اليوم 17:00', qTonight18:'اليوم 18:00', qTom:'غداً 10:00', qTom10:'غداً 10:00', qAfter:'بعد غد 10:00', q2d:'بعد يومين 10:00', schedNotePh:'ملاحظة (اختياري)', save:'حفظ الموعد',
-    importSheetBtn:'مزامنة الطلبات من Google Sheets', importCsvBtn:'استيراد CSV من Sheets', uploadLocalBtn:'رفع/مزامنة الطلبات المحلية', dbConnected:'PostgreSQL متصل', dbFallback:'وضع JSON محلي', dbOffline:'انقطع الاتصال بالخادم', tApiErr:'خطأ في الاتصال بقاعدة البيانات', emptyDb:'لا توجد طلبات حالياً في PostgreSQL. يمكنك مزامنة الطلبات من Google Sheets أو استيراد ملف CSV أو رفع الطلبات المحلية.',
+    importSheetBtn:'مزامنة', importCsvBtn:'استيراد CSV (الطلبات)', wipeTopBtn:'حذف الكل', uploadLocalBtn:'رفع الطلبات المحلية', dbConnected:'PostgreSQL متصل', dbFallback:'وضع JSON محلي', dbOffline:'انقطع الاتصال بالخادم', tApiErr:'خطأ في الاتصال بقاعدة البيانات', emptyDb:'لا توجد طلبات حالياً في PostgreSQL. يمكنك استيراد ملف CSV الآن.',
     dueLbl:'الموعد القادم', edit:'تعديل', evResched:'تعديل الموعد', tScheduled:(n,d)=>`موعد ${n}: ${d}`,
     evCreationSheet:'تم استيراد الطلب من Google Sheets', evRappelProg:d=>`موعد اتصال: ${d}`, evRappelDone:'تم إنجاز الموعد', evAppel:'اتصال هاتفي', evWhatsapp:'رسالة WhatsApp', evSuppr:'حذف الطلب',
     secLate:'فات موعدها', secToday:'اليوم', secNew24:'جديدة لم تُعالج > 24 سا', secNoAnswer:'لم يرد — بانتظار إعادة الاتصال',
@@ -818,15 +817,14 @@ const I18N = {
     stPin:'الأمان', stPinDesc:'كلمة المرور المطلوبة للدخول إلى لوحة التحكم', stPinLbl:'كلمة مرور لوحة التحكم (Admin PIN)',
     stWa:'قوالب رسائل WhatsApp', stWaDesc:'الرسالة التلقائية المرسلة للعميل', stWaAr:'قالب رسالة الواتساب التلقائية (بالعربية)', stWaFr:'قالب رسالة الواتساب التلقائية (بالفرنسية)',
     stPixel:'إعدادات فيسبوك بكسل (Meta Pixel)', stPixelDesc:'الانتقال لضبط Pixel ID و Access Token',
-    stBackup:'النسخ الاحتياطي ونقل البيانات', stExport:'تصدير نسخة JSON', stImport:'استيراد نسخة JSON أو CSV (Google Sheets)', chooseFile:'اختيار ملف', run:'تنفيذ',
-    stPush:'رفع ومزامنة جميع الطلبات الحالية إلى Google Sheets', stDedupe:'تنظيف وحذف جميع التكرارات من Google Sheets', stInject:'حقن طلبيات Google Sheets إلى قاعدة بيانات ريلواي (بدون تكرار)',
-    stDanger:'إفراغ الذاكرة المؤقتة وتحديث البيانات', stWipe:'حذف الكاش المحلي وإعادة التحميل من قاعدة بيانات PostgreSQL', stWipeBtn:'تحديث', wipeTitle:'إفراغ الكاش المحلي؟', wipeText:'سيتم حذف البيانات المؤقتة من المتصفح وإعادة جلب كل الطلبات والأحداث مباشرة من PostgreSQL.',
+    stBackup:'النسخ الاحتياطي ونقل البيانات', stExport:'تصدير نسخة JSON', stImport:'استيراد الطلبات (CSV من Google Sheets أو JSON)', chooseFile:'اختيار ملف', run:'تنفيذ',
+    stDanger:'حذف كل البيانات وتصفير قاعدة البيانات', stWipe:'حذف جميع الطلبات والأحداث نهائياً من PostgreSQL والكاش المحلي', stWipeBtn:'حذف الكل نهائياً', wipeTitle:'حذف جميع الطلبات والأحداث نهائياً؟', wipeText:'سيتم إفراغ جدولي الطلبات والسجل التاريخي بالكامل في PostgreSQL مع تنظيف الكاش المحلي. لا يمكن التراجع عن هذا الإجراء!',
     stSave:'حفظ الإعدادات', tCfgSaved:'تم حفظ الإعدادات', tImported:n=>`تم اختيار الملف: ${n}`
   },
   fr: {
     brandSub:'Gestion commerciale', navViews:'Affichage', navAdmin:'Administration',
     vTable:'Liste des demandes', vAnalytics:'Analyses & sources', vPixel:'Données Pixel', vSettings:'Connexions & PIN',
-    aSync:'Synchronisation Google Sheets', aCsv:'Exporter en CSV', aPdf:'Télécharger en PDF', aDedupe:'Supprimer les doublons', aRelay:'Injecter dans Relay',
+    aSync:'Actualiser PostgreSQL', aCsv:'Exporter en CSV', aPdf:'Télécharger en PDF', aDedupe:'Supprimer les doublons', aRelay:'Importer CSV', aWipe:'Vider la base PostgreSQL',
     language:'Langue', lightMode:'Mode clair', logout:'Déconnexion',
     title:'Suivi des demandes', subtitle:'Dossiers de création d’entreprise issus de la landing page', newLead:'Nouvelle demande',
     searchPh:'Rechercher : nom, téléphone, entreprise...', allStatus:'Tous les statuts', allWilaya:'Toutes les wilayas', from:'Du', to:'Au', reset:'Réinitialiser',
@@ -841,7 +839,7 @@ const I18N = {
     noResults:'Aucune demande ne correspond aux filtres', outOfScope:'Hors du périmètre de cette maquette',
     dupWarn:'Une autre demande porte le même nom et la même entreprise', source:'Source', received:'Reçue le', lateWarn:'Délai d’appel dépassé',
     status:'Statut', addNote:'Ajouter la note', micStart:'Dicter', micStop:'Arrêter la dictée', micLangTip:'Langue de dictée : arabe / français', listening:'Écoute en cours...', micNA:'La dictée vocale fonctionne sur Chrome et Edge', micDenied:'Autorisez l’accès au micro dans le navigateur', notePh:'Qu’avez-vous convenu ? Date de rappel ?', history:'Historique', call:'Appeler',
-    evCreated:'Demande reçue via la landing page', evCreatedManual:'Demande ajoutée manuellement',
+    evCreated:'Demande reçue via la landing page', evCreatedManual:'Demande ajoutée manuellement', evCreatedImport:'Demande importée dans PostgreSQL',
     nlTitle:'Nouvelle demande', nlSub:'Saisissez les informations du client comme sur la landing page', fName:'Nom et prénom', fCompany:'Nom de l’entreprise', fPendingChk:'Société en cours de dénomination', fActivity:'Activité',
     fWilaya:'Wilaya', fPhone:'Téléphone', fSource:'Source', fStatus:'Statut', fDue:'Date et heure du RDV', fNote:'Note', optional:'facultatif', choose:'Choisir...',
     req:'Champ obligatoire', badPhoneMsg:'Numéro algérien à 10 chiffres commençant par 05, 06 ou 07', dupPhone:n=>`Numéro déjà enregistré au nom de « ${n} »`, createLead:'Ajouter la demande', tCreated:n=>`Demande de « ${n} » ajoutée`,
@@ -854,7 +852,7 @@ const I18N = {
     tCall:'Rappel', tMeet:'Rendez-vous', remaining:'Restant', overdue:'En retard', today:'Aujourd’hui', tomorrow:'Demain', dayShort:'j',
     schedCallTitle:n=>`Quand rappeler ${n} ?`, schedMeetTitle:n=>`Fixer un RDV avec ${n}`, schedText:'Choisissez un créneau rapide ou une date précise.',
     q1h:'Dans 1 h', q3h:'Dans 3 h', qEve:'Aujourd’hui 17:00', qTonight18:'Ce soir 18h', qTom:'Demain 10:00', qTom10:'Demain 10:00', qAfter:'Après-demain 10:00', q2d:'Dans 2 jours', schedNotePh:'Note (facultatif)', save:'Enregistrer',
-    importSheetBtn:'Synchroniser Google Sheets', importCsvBtn:'Importer CSV (Sheets)', uploadLocalBtn:'Envoyer les demandes locales', dbConnected:'PostgreSQL connecté', dbFallback:'Mode JSON local', dbOffline:'Serveur hors ligne', tApiErr:'Erreur de synchronisation avec PostgreSQL', emptyDb:'Aucune demande dans PostgreSQL pour le moment. Synchronisez Google Sheets, importez un CSV ou envoyez vos demandes locales.',
+    importSheetBtn:'Actualiser', importCsvBtn:'Importer CSV', wipeTopBtn:'Tout supprimer', uploadLocalBtn:'Envoyer locales', dbConnected:'PostgreSQL connecté', dbFallback:'Mode JSON local', dbOffline:'Serveur hors ligne', tApiErr:'Erreur de synchronisation avec PostgreSQL', emptyDb:'Aucune demande dans PostgreSQL pour le moment. Importez un fichier CSV ou ajoutez une demande.',
     dueLbl:'Prochain rendez-vous', edit:'Modifier', evResched:'RDV modifié', tScheduled:(n,d)=>`RDV ${n} : ${d}`,
     evCreationSheet:'Demande importée depuis Google Sheets', evRappelProg:d=>`Rappel programmé : ${d}`, evRappelDone:'Rappel effectué', evAppel:'Appel téléphonique', evWhatsapp:'Message WhatsApp', evSuppr:'Demande supprimée',
     secLate:'En retard', secToday:'Aujourd’hui', secNew24:'Nouveaux non traités > 24 h', secNoAnswer:'Pas de réponse à relancer',
@@ -891,9 +889,8 @@ const I18N = {
     stPin:'Sécurité', stPinDesc:'Mot de passe requis pour accéder au tableau de bord', stPinLbl:'Mot de passe du tableau de bord (Admin PIN)',
     stWa:'Modèles de messages WhatsApp', stWaDesc:'Message automatique envoyé au client', stWaAr:'Modèle WhatsApp automatique (arabe)', stWaFr:'Modèle WhatsApp automatique (français)',
     stPixel:'Paramètres Meta Pixel', stPixelDesc:'Configurer le Pixel ID et l’Access Token',
-    stBackup:'Sauvegarde & transfert des données', stExport:'Exporter une sauvegarde JSON', stImport:'Importer JSON ou CSV (Google Sheets)', chooseFile:'Choisir un fichier', run:'Lancer',
-    stPush:'Envoyer et synchroniser toutes les demandes vers Google Sheets', stDedupe:'Nettoyer et supprimer les doublons dans Google Sheets', stInject:'Injecter les demandes Google Sheets dans la base Railway (sans doublons)',
-    stDanger:'Nettoyage du cache navigateur', stWipe:'Purger le cache local et recharger directement depuis PostgreSQL', stWipeBtn:'Rafraîchir', wipeTitle:'Purger le cache navigateur ?', wipeText:'Le cache local du navigateur sera nettoyé puis les demandes seront rechargées en temps réel depuis PostgreSQL.',
+    stBackup:'Sauvegarde & transfert des données', stExport:'Exporter une sauvegarde JSON', stImport:'Importer des demandes (CSV ou JSON)', chooseFile:'Choisir un fichier', run:'Lancer',
+    stDanger:'Suppression totale de la base de données', stWipe:'Supprimer définitivement toutes les demandes et événements de PostgreSQL + cache local', stWipeBtn:'Tout supprimer', wipeTitle:'Tout supprimer définitivement ?', wipeText:'Toutes les demandes et tout l’historique seront définitivement effacés de PostgreSQL et du cache navigateur. Action irréversible !',
     stSave:'Enregistrer les paramètres', tCfgSaved:'Paramètres enregistrés', tImported:n=>`Fichier sélectionné : ${n}`
   }
 };
@@ -999,6 +996,9 @@ let leads = [];
 let events = [];
 let isDbLoaded = false;
 let dbLoadInFlight = false;
+let dbFetchSeq = 0;
+let lastMutationAt = 0;
+let lastDbSignature = '';
 let view = 'table';
 let openId = null;
 const F = { q: '', status: '', wilaya: '', from: '', to: '' };
@@ -1029,7 +1029,7 @@ function getAlgiersParts(msOrDate) {
     hour: '2-digit',
     minute: '2-digit',
     second: '2-digit',
-    hour12: false
+    hourCycle: 'h23'
   });
   const parts = {};
   dtf.formatToParts(d).forEach(p => { parts[p.type] = p.value; });
@@ -1166,13 +1166,18 @@ $('#mOk').onclick = async () => {
     const target = leads.find(l => String(l.id) === String(delId));
     closeModal();
     if (!target) return;
+    ++dbFetchSeq;
+    lastMutationAt = Date.now();
     const deletedOk = await syncLeadDelete(target);
     if (!deletedOk) {
       toast(t('tApiErr'));
       return;
     }
+    ++dbFetchSeq;
+    lastMutationAt = Date.now();
     leads = leads.filter(l => String(l.id) !== String(delId));
     events = events.filter(ev => String(ev.lead_id) !== String(delId));
+    lastDbSignature = '';
     if (String(openId) === String(delId)) closeDrawer();
     toast(t('tDeleted'));
     applyStatic();
@@ -1323,6 +1328,8 @@ function rebuildLeadHistories() {
 
 async function loadFromDb(silent = false) {
   if (dbLoadInFlight) return;
+  const reqSeq = dbFetchSeq;
+  const reqStart = Date.now();
   dbLoadInFlight = true;
   try {
     const ts = Date.now();
@@ -1337,6 +1344,11 @@ async function loadFromDb(silent = false) {
 
     const [leadsRes, eventsRes, healthRes, cfgRes] = await Promise.all(reqs);
 
+    // Prevent stale in-flight GET responses from resurrecting deleted or mutated rows
+    if (reqSeq !== dbFetchSeq || reqStart < lastMutationAt) {
+      return;
+    }
+
     let healthData = null;
     if (healthRes && healthRes.ok) {
       healthData = await healthRes.json().catch(() => null);
@@ -1345,10 +1357,6 @@ async function loadFromDb(silent = false) {
     if (cfgRes && cfgRes.ok) {
       const srvCfg = await cfgRes.json().catch(() => null);
       if (srvCfg) {
-        // Railway server SHEET_URL takes priority over legacy cached/dead deployment URLs
-        if (srvCfg.sheetUrl) {
-          appConfig.sheetUrl = srvCfg.sheetUrl;
-        }
         if (!appConfig.pixel?.id && srvCfg.pixelId) {
           appConfig.pixel = { ...(appConfig.pixel || {}), id: srvCfg.pixelId };
         }
@@ -1361,9 +1369,20 @@ async function loadFromDb(silent = false) {
     const leadsJson = await leadsRes.json();
     const eventsJson = (eventsRes && eventsRes.ok) ? await eventsRes.json().catch(() => ({ ok: true, data: [] })) : { ok: true, data: [] };
 
+    if (reqSeq !== dbFetchSeq || reqStart < lastMutationAt) {
+      return;
+    }
+
     if (!leadsJson || !leadsJson.ok || !Array.isArray(leadsJson.data)) {
       throw new Error('Invalid /api/leads response');
     }
+
+    const nextSig = JSON.stringify([leadsJson.data, eventsJson.data]);
+    if (silent && isDbLoaded && nextSig === lastDbSignature) {
+      updateLocalUploadBadge();
+      return;
+    }
+    lastDbSignature = nextSig;
 
     events = Array.isArray(eventsJson.data)
       ? eventsJson.data.map(ev => ({ ...ev, lead_id: String(ev.lead_id || '') }))
@@ -1401,7 +1420,18 @@ async function loadFromDb(silent = false) {
   }
 }
 
+const recentActionEvents = new Map();
 function logEvent({ lead_id, type, ancien_statut = '', nouveau_statut = '', note = '', date_rappel = '', auteur = CURRENT_USER, created_at = new Date().toISOString() }) {
+  // Deduplicate rapid accidental double-clicks on Call / WhatsApp within 2.5s
+  if (type === 'appel' || type === 'whatsapp') {
+    const dk = `${lead_id}:${type}`;
+    const lastTs = recentActionEvents.get(dk) || 0;
+    if (Date.now() - lastTs < 2500) return null;
+    recentActionEvents.set(dk, Date.now());
+  }
+
+  ++dbFetchSeq;
+  lastMutationAt = Date.now();
   const ev = {
     id: 'ev-' + Date.now() + '-' + Math.random().toString(36).substr(2, 6),
     lead_id: String(lead_id),
@@ -1414,6 +1444,7 @@ function logEvent({ lead_id, type, ancien_statut = '', nouveau_statut = '', note
     created_at
   };
   events.unshift(ev);
+  lastDbSignature = '';
   const l = leads.find(x => String(x.id) === String(lead_id));
   if (l) {
     l.history = events.filter(e => String(e.lead_id) === String(l.id));
@@ -1653,7 +1684,7 @@ function renderTable(){
     if (!isDbLoaded) {
       viewEl.innerHTML = `<div class="placeholder">PostgreSQL...</div>`;
     } else if (leads.length === 0) {
-      viewEl.innerHTML = `<div class="placeholder"><div style="display:flex;flex-direction:column;align-items:center;gap:12px"><span>${t('emptyDb')}</span><button class="btn-line" type="button" onclick="injectSheetLeadsToRailway()">${ico('bolt')}${t('importSheetBtn')}</button></div></div>`;
+      viewEl.innerHTML = `<div class="placeholder"><div style="display:flex;flex-direction:column;align-items:center;gap:12px"><span>${t('emptyDb')}</span><button class="btn-line" type="button" onclick="document.querySelector('#importCsvBtn input')?.click()">${ico('download')}${t('importCsvBtn')}</button></div></div>`;
     } else {
       viewEl.innerHTML = `<div class="placeholder">${t('noResults')}</div>`;
     }
@@ -1718,27 +1749,29 @@ function renderTable(){
 }
 
 function bindCommon(){
-  document.querySelectorAll('[data-stop]').forEach(a => a.addEventListener('click', e => e.stopPropagation()));
-  document.querySelectorAll('[data-row-st]').forEach(sel => {
+  const viewEl = $('#view');
+  if (!viewEl) return;
+  viewEl.querySelectorAll('[data-stop]').forEach(a => a.addEventListener('click', e => e.stopPropagation()));
+  viewEl.querySelectorAll('[data-row-st]').forEach(sel => {
     sel.addEventListener('click', e => e.stopPropagation());
     sel.addEventListener('change', e => requestStatus(sel.dataset.rowSt, sel.value));
   });
-  document.querySelectorAll('[data-copy-lead]').forEach(b => {
+  viewEl.querySelectorAll('[data-copy-lead]').forEach(b => {
     b.addEventListener('click', e => { e.stopPropagation(); copyLead(b.dataset.copyLead); });
   });
-  document.querySelectorAll('[data-del]').forEach(b => {
+  viewEl.querySelectorAll('[data-del]').forEach(b => {
     b.addEventListener('click', e => { e.stopPropagation(); askDelete(b.dataset.del); });
   });
-  document.querySelectorAll('[data-track-call]').forEach(a => {
+  viewEl.querySelectorAll('[data-track-call]').forEach(a => {
     a.addEventListener('click', () => {
       const id = a.dataset.trackCall;
-      if (id) logEvent({ lead_id: id, type: 'appel', note: 'Appel téléphonique' });
+      if (id) logEvent({ lead_id: id, type: 'appel', note: '' });
     });
   });
-  document.querySelectorAll('[data-track-wa]').forEach(a => {
+  viewEl.querySelectorAll('[data-track-wa]').forEach(a => {
     a.addEventListener('click', () => {
       const id = a.dataset.trackWa;
-      if (id) logEvent({ lead_id: id, type: 'whatsapp', note: 'Contact WhatsApp' });
+      if (id) logEvent({ lead_id: id, type: 'whatsapp', note: '' });
     });
   });
 }
@@ -2354,11 +2387,11 @@ function renderNotif(){
   });
 
   pop.querySelectorAll('[data-track-call]').forEach(a => {
-    a.onclick = () => logEvent({ lead_id: a.dataset.trackCall, type: 'appel', note: 'Appel téléphonique' });
+    a.onclick = () => logEvent({ lead_id: a.dataset.trackCall, type: 'appel', note: '' });
   });
 
   pop.querySelectorAll('[data-track-wa]').forEach(a => {
-    a.onclick = () => logEvent({ lead_id: a.dataset.trackWa, type: 'whatsapp', note: 'Contact WhatsApp' });
+    a.onclick = () => logEvent({ lead_id: a.dataset.trackWa, type: 'whatsapp', note: '' });
   });
 }
 
@@ -2494,7 +2527,18 @@ function historyHTML(l){
 
     if (ev.type === 'creation') {
       color = 'var(--c-new)';
-      head = lang === 'ar' ? 'تم استلام الطلب من صفحة الهبوط' : 'Demande reçue via la landing page';
+      const srcStr = String(l.source || '').toLowerCase();
+      const authStr = String(ev.auteur || '').toLowerCase();
+      if (srcStr.includes('csv') || srcStr.includes('sheet') || srcStr.includes('import') || srcStr.includes('local') || authStr.includes('sheet') || authStr.includes('csv')) {
+        head = t('evCreatedImport');
+      } else if (srcStr === 'direct' || srcStr === 'dashboard' || String(ev.note || '').includes('manuelle')) {
+        head = t('evCreatedManual');
+      } else {
+        head = t('evCreated');
+      }
+      if (ev.note && ev.note !== 'Création manuelle' && ev.note !== 'Importé depuis Google Sheets') {
+        body += `<div class="ev-note">${esc(ev.note)}</div>`;
+      }
     } else if (ev.type === 'changement_statut') {
       const sTo = statusOf(ev.nouveau_statut);
       color = sTo.color;
@@ -2581,10 +2625,25 @@ function stopDictation(){
 }
 
 function openDrawer(id, keepNote){
-  stopDictation();
   const l = leads.find(x => String(x.id) === String(id));
   if (!l) return;
-  const draft = (keepNote && openId === id && $('#note')) ? esc($('#note').value) : '';
+
+  const isSameOpen = String(openId) === String(id);
+  const prevBody = $('#drawer .d-body');
+  const savedScrollTop = (keepNote && isSameOpen && prevBody) ? prevBody.scrollTop : 0;
+
+  // If refreshing in background while user is typing or dictating, only refresh the timeline in-place without resetting scroll/focus
+  if (keepNote && isSameOpen && (dictating || (document.activeElement && document.activeElement.id === 'note'))) {
+    const leadEventsOnly = events.filter(e => String(e.lead_id) === String(l.id));
+    const hTitle = $('#historyCountTitle');
+    const hLine = $('#drawer .timeline');
+    if (hTitle) hTitle.textContent = `${t('history')} (${leadEventsOnly.length})`;
+    if (hLine) hLine.innerHTML = historyHTML(l);
+    return;
+  }
+
+  stopDictation();
+  const draft = (keepNote && isSameOpen && $('#note')) ? esc($('#note').value) : '';
   openId = id;
   const dups = dupSet();
   const late = isLate(l);
@@ -2653,26 +2712,31 @@ function openDrawer(id, keepNote){
       </div>
 
       <div>
-        <div class="sec-title">${t('history')} (${leadEvents.length})</div>
+        <div class="sec-title" id="historyCountTitle">${t('history')} (${leadEvents.length})</div>
         <div class="timeline">${historyHTML(l)}</div>
       </div>
     </div>
     <div class="d-foot">
-      <a class="btn-wa" href="${waLink(phone)}" target="_blank" data-track-wa="${l.id}">${ico('wa')}WhatsApp</a>
-      <a class="btn-ghost" href="tel:${normPhone(phone)}" data-track-call="${l.id}">${ico('phone')}${t('call')}</a>
+      <a class="btn-wa" href="${waLink(phone)}" target="_blank">${ico('wa')}WhatsApp</a>
+      <a class="btn-ghost" href="tel:${normPhone(phone)}">${ico('phone')}${t('call')}</a>
       <button class="btn-del" title="${t('delete_')}" id="delBtn">${ico('trash')}</button>
     </div>`;
 
   $('#drawer').classList.add('open');
   $('#scrim').classList.add('open');
+  if (savedScrollTop > 0) {
+    const newBody = $('#drawer .d-body');
+    if (newBody) newBody.scrollTop = savedScrollTop;
+  }
+
   $('#closeD').onclick = closeDrawer;
   $('#delBtn').onclick = () => askDelete(l.id);
   $('#copyAll').onclick = () => copyLead(l.id, $('#copyAll'));
 
   const footWa = $('#drawer .btn-wa');
-  if (footWa) footWa.onclick = () => logEvent({ lead_id: l.id, type: 'whatsapp', note: 'Contact WhatsApp' });
+  if (footWa) footWa.onclick = () => logEvent({ lead_id: l.id, type: 'whatsapp', note: '' });
   const footCall = $('#drawer .btn-ghost');
-  if (footCall) footCall.onclick = () => logEvent({ lead_id: l.id, type: 'appel', note: 'Appel téléphonique' });
+  if (footCall) footCall.onclick = () => logEvent({ lead_id: l.id, type: 'appel', note: '' });
 
   const note = $('#note'), btn = $('#noteBtn');
   btn.disabled = !note.value.trim();
@@ -2696,7 +2760,10 @@ function addNote(id, text){
   const l = leads.find(x => String(x.id) === String(id));
   if (!l || !text.trim()) return;
   const clean = text.trim();
-  l.notes = (l.notes ? l.notes + ' | ' : '') + clean;
+  const segs = (l.notes || '').split('|').map(x => x.trim()).filter(Boolean);
+  if (!segs.includes(clean)) {
+    l.notes = (l.notes ? l.notes + ' | ' : '') + clean;
+  }
   logEvent({
     lead_id: l.id,
     type: 'note',
@@ -3272,15 +3339,6 @@ function renderSettings(){
   $('#view').innerHTML = `
   <div class="adm">
     <div class="adm-card">
-      ${admHead('sheet', t('stSheet'), t('stSheetDesc'), `<span class="px-status ${appConfig.sheetUrl ? 'on' : ''}"><i></i>${appConfig.sheetUrl ? t('connected') : t('notConnected')}</span>`)}
-      <div class="f">
-        <label>${t('stSheetUrl')}</label>
-        <input id="settingSheetUrl" type="url" class="mono" value="${esc(appConfig.sheetUrl || '')}" placeholder="https://script.google.com/macros/s/.../exec">
-        <small class="hint">${t('stSheetHint')}</small>
-      </div>
-    </div>
-
-    <div class="adm-card">
       ${admHead('lock', t('stPin'), t('stPinDesc'))}
       <div class="f" style="max-width:360px">
         <label>${t('stPinLbl')}</label>
@@ -3305,9 +3363,6 @@ function renderSettings(){
       <div class="act-list">
         <div class="act-row"><span>${t('stExport')}</span><button class="btn-line" onclick="exportDataJSON()">${ico('download')}JSON</button></div>
         <div class="act-row"><span>${t('stImport')}</span><label class="btn-line">${ico('upload')}${t('chooseFile')}<input type="file" accept=".json,.csv,.tsv" onchange="importDataFile(event)" hidden></label></div>
-        <div class="act-row"><span>${t('stPush')}</span><button class="btn-line" id="btnPushAllLeads" onclick="pushAllLeadsToSheet()">${ico('refresh')}${t('run')}</button></div>
-        <div class="act-row"><span>${t('stDedupe')}</span><button class="btn-line" id="btnCleanSheetDuplicates" onclick="cleanGoogleSheetDuplicates()">${ico('layers')}${t('run')}</button></div>
-        <div class="act-row"><span>${t('stInject')}</span><button class="btn-line" id="btnInjectSheetToRailway" onclick="injectSheetLeadsToRailway()">${ico('bolt')}${t('run')}</button></div>
       </div>
     </div>
 
@@ -3315,7 +3370,7 @@ function renderSettings(){
       ${admHead('trash', t('stDanger'), '')}
       <div class="act-row">
         <span>${t('stWipe')}</span>
-        <button class="btn-danger" onclick="clearAllLeads()">${ico('trash')}${t('stWipeBtn')}</button>
+        <button class="btn-danger" onclick="wipeAllDatabaseLeads()">${ico('trash')}${t('stWipeBtn')}</button>
       </div>
     </div>
 
@@ -3333,7 +3388,6 @@ function renderSettings(){
 }
 
 async function saveSettings() {
-  appConfig.sheetUrl = $('#settingSheetUrl').value.trim();
   const newPin = $('#settingPin').value.trim() || 'admin2026';
   appConfig.pin = newPin;
   appConfig.waTemplateAr = $('#settingWaAr').value;
@@ -3352,16 +3406,14 @@ async function saveSettings() {
   renderSettings();
 }
 
-/* ================= REMOTE SYNC & OPERATIONS (PostgreSQL Single Source of Truth) ================= */
-async function syncWithGoogleSheet(silent = false) {
-  return injectSheetLeadsToRailway(silent);
-}
-
+/* ================= REMOTE SYNC & OPERATIONS (PostgreSQL Only) ================= */
 async function syncWithRailwayDb(silent = true) {
   return loadFromDb(silent);
 }
 
 async function syncLeadAdd(lead) {
+  ++dbFetchSeq;
+  lastMutationAt = Date.now();
   try {
     const res = await fetch('/api/leads', {
       method: 'POST',
@@ -3380,14 +3432,14 @@ async function syncLeadAdd(lead) {
         page: lead.page || 'Dashboard',
         status: keyToStoredStatus(statusToKey(lead.status)),
         notes: lead.notes || '',
+        created_at: lead.created_at || lead.date || undefined,
         date_rappel: lead.date_rappel || null,
         type_rappel: lead.type_rappel || null,
         rappel_statut: lead.rappel_statut || '',
         tentatives: lead.tentatives || 0,
         auteur: lead.auteur || CURRENT_USER,
         manual: lead.manual !== undefined ? lead.manual : true,
-        skip_capi: Boolean(lead.skip_capi),
-        skip_sheet_forward: Boolean(lead.skip_sheet_forward)
+        skip_capi: Boolean(lead.skip_capi)
       })
     });
     const json = await res.json().catch(() => null);
@@ -3402,6 +3454,9 @@ async function syncLeadAdd(lead) {
 }
 
 async function syncLeadUpdate(lead) {
+  ++dbFetchSeq;
+  lastMutationAt = Date.now();
+  lastDbSignature = '';
   try {
     const res = await fetch('/api/leads/' + encodeURIComponent(lead.id), {
       method: 'PATCH',
@@ -3421,102 +3476,23 @@ async function syncLeadUpdate(lead) {
     toast(t('tApiErr'));
     return false;
   }
-
-  if (appConfig.sheetUrl) {
-    fetch(appConfig.sheetUrl, {
-      method: 'POST',
-      mode: 'no-cors',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        action: 'update_status',
-        phone: lead.phone,
-        status: keyToStoredStatus(statusToKey(lead.status)),
-        notes: lead.notes || '',
-        date_rappel: lead.date_rappel || '',
-        type_rappel: lead.type_rappel || '',
-        rappel_statut: lead.rappel_statut || '',
-        tentatives: String(lead.tentatives || 0)
-      })
-    }).catch(() => {});
-  }
   return true;
 }
 
 async function syncLeadDelete(lead) {
+  ++dbFetchSeq;
+  lastMutationAt = Date.now();
+  lastDbSignature = '';
   try {
     const res = await fetch('/api/leads/' + encodeURIComponent(lead.id), {
       method: 'DELETE'
     });
     if (!res.ok) throw new Error('HTTP ' + res.status);
+    const json = await res.json().catch(() => ({ ok: true }));
+    return Boolean(json && json.ok);
   } catch (e) {
     console.warn('[CRM] PostgreSQL DELETE error:', e.message);
     return false;
-  }
-
-  if (appConfig.sheetUrl) {
-    fetch(appConfig.sheetUrl, {
-      method: 'POST',
-      mode: 'no-cors',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        action: 'delete_lead',
-        phone: lead.phone || '',
-        id: lead.id || ''
-      })
-    }).catch(() => {});
-  }
-  return true;
-}
-
-async function cleanGoogleSheetDuplicates() {
-  if (!appConfig.sheetUrl) return toast(t('stSheetHint'));
-  confirmAction(
-    lang === 'fr' ? 'Nettoyer les doublons dans Google Sheets ?' : 'حذف التكرارات في Google Sheets؟',
-    lang === 'fr' ? 'Cette opération supprimera les lignes en double dans le tableau Google Sheets.' : 'سيتم حذف جميع الأسطر المكررة في جدول Google Sheets.',
-    lang === 'fr' ? 'Nettoyer' : 'حذف التكرارات',
-    async () => {
-      toast(lang === 'fr' ? 'Nettoyage en cours...' : 'جاري تنظيف التكرارات...');
-      try {
-        const url = appConfig.sheetUrl + (appConfig.sheetUrl.includes('?') ? '&' : '?') + 'action=clean_duplicates&t=' + Date.now();
-        const res = await fetch(url);
-        const data = await res.json();
-        toast(lang === 'fr' ? ('Nettoyage terminé (' + (data.removed || 0) + ' doublons supprimés)') : ('تم حذف ' + (data.removed || 0) + ' سطر مكرر'));
-      } catch(e) {
-        toast(lang === 'fr' ? 'Impossible de joindre Google Sheets' : 'تعذر الاتصال بـ Google Sheets');
-      }
-    }
-  );
-}
-
-async function injectSheetLeadsToRailway(silent = false) {
-  const sheetUrl = appConfig.sheetUrl || '';
-  if (!silent) {
-    toast(lang === 'fr' ? 'Importation Google Sheets → PostgreSQL en cours...' : 'جاري استيراد الطلبات من Google Sheets إلى PostgreSQL...');
-  }
-  const btn = $('#importSheetBtn');
-  if (btn) btn.disabled = true;
-  try {
-    // Let Railway process.env.SHEET_URL win by default; pass sheetUrl only as fallback if env var is unset
-    const res = await fetch('/api/leads/import-sheet', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(sheetUrl ? { sheetUrl } : {})
-    });
-    const json = await res.json();
-    if (json && json.ok) {
-      if (!silent) {
-        toast(lang === 'fr'
-          ? `Import terminé : +${json.inserted || 0} nouveaux, ${json.updated || 0} mis à jour (${json.total || 0} analysés)`
-          : `تم الاستيراد بنجاح: +${json.inserted || 0} طلب جديد، ${json.updated || 0} محدث (من أصل ${json.total || 0})`, 4500);
-      }
-      await loadFromDb(true);
-    } else {
-      if (!silent) toast((json && json.error) || 'Erreur Railway', 6500);
-    }
-  } catch (e) {
-    if (!silent) toast(t('tApiErr'), 5000);
-  } finally {
-    if (btn) btn.disabled = false;
   }
 }
 
@@ -3543,11 +3519,14 @@ function getLocalCachedEvents() {
 }
 
 function updateLocalUploadBadge() {
+  const btn = $('#uploadLocalBtn');
   const cntEl = $('#localUploadCount');
-  if (!cntEl) return;
   const count = getLocalCachedLeads().length;
-  cntEl.textContent = count;
-  cntEl.style.display = count > 0 ? 'inline-flex' : 'none';
+  if (btn) btn.style.display = count > 0 ? 'inline-flex' : 'none';
+  if (cntEl) {
+    cntEl.textContent = count;
+    cntEl.style.display = count > 0 ? 'inline-flex' : 'none';
+  }
 }
 
 async function uploadLocalLeadsToPostgres() {
@@ -3562,168 +3541,100 @@ async function uploadLocalLeadsToPostgres() {
   if (btn) btn.disabled = true;
   toast(lang === 'fr' ? `Envoi de ${localLeads.length} demande(s) locale(s) vers PostgreSQL...` : `جاري رفع ${localLeads.length} طلب محلي إلى قاعدة بيانات PostgreSQL...`);
 
-  let inserted = 0, updated = 0, skipped = 0, errors = 0;
   try {
-    for (const item of [...localLeads].reverse()) {
-      const fullName = (item.full_name || item.name || '').trim();
-      const phone = (item.phone || '').trim();
-      if (!fullName || !phone) { skipped++; continue; }
+    ++dbFetchSeq;
+    lastMutationAt = Date.now();
+    const mapped = [...localLeads].reverse().map(item => ({
+      id: item.id,
+      date: item.date || item.created_at || item.createdAt || new Date().toISOString(),
+      full_name: (item.full_name || item.name || '').trim(),
+      company_name: (item.company_name || item.company || '').trim(),
+      activity: (item.activity || '').trim(),
+      phone: (item.phone || '').trim(),
+      email: (item.email || '').trim(),
+      wilaya: item.wilaya || 'Alger',
+      lang: item.lang || 'ar',
+      source: item.source || 'local_sync',
+      page: item.page || 'Dashboard',
+      status: keyToStoredStatus(statusToKey(item.status)),
+      notes: (item.notes || '').trim(),
+      date_rappel: item.date_rappel || (item.dueAt ? new Date(item.dueAt).toISOString() : null),
+      type_rappel: item.type_rappel || null,
+      rappel_statut: item.rappel_statut || '',
+      tentatives: Number(item.tentatives || 0),
+      auteur: CURRENT_USER
+    }));
 
-      const stStored = keyToStoredStatus(statusToKey(item.status));
-      const payload = {
-        id: item.id || ('IDR-LOC-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6)),
-        full_name: fullName,
-        company_name: (item.company_name || item.company || '').trim(),
-        activity: (item.activity || '').trim(),
-        phone,
-        email: (item.email || '').trim(),
-        wilaya: item.wilaya || 'Alger',
-        lang: item.lang || 'ar',
-        source: item.source || 'local_sync',
-        page: item.page || 'Dashboard',
-        status: stStored,
-        notes: (item.notes || '').trim(),
-        created_at: item.date || item.created_at || item.createdAt || new Date().toISOString(),
-        date_rappel: item.date_rappel || (item.dueAt ? new Date(item.dueAt).toISOString() : null),
-        type_rappel: item.type_rappel || null,
-        rappel_statut: item.rappel_statut || '',
-        tentatives: Number(item.tentatives || 0),
-        auteur: CURRENT_USER,
-        manual: true,
-        skip_capi: true,
-        skip_sheet_forward: true
-      };
-
-      const res = await syncLeadAdd(payload);
-      if (!res || !res.ok) {
-        errors++;
-        continue;
-      }
-
-      const targetId = res.id || payload.id;
-      if (res.duplicate) {
-        const srv = res.data || {};
-        const srvKey = statusToKey(srv.status);
-        const locKey = statusToKey(stStored);
-        let didUpdate = false;
-        const patchBody = {};
-        if (locKey !== 'new' && srvKey === 'new') {
-          patchBody.status = stStored;
-          didUpdate = true;
-        }
-        if (payload.notes && !(srv.notes || '').includes(payload.notes)) {
-          patchBody.notes = (srv.notes ? srv.notes + ' | ' : '') + payload.notes;
-          didUpdate = true;
-        }
-        if (payload.date_rappel && !srv.date_rappel) {
-          patchBody.date_rappel = payload.date_rappel;
-          patchBody.type_rappel = payload.type_rappel || 'rappel';
-          patchBody.rappel_statut = payload.rappel_statut || 'a_faire';
-          didUpdate = true;
-        }
-        if ((payload.tentatives || 0) > (srv.tentatives || 0)) {
-          patchBody.tentatives = payload.tentatives;
-          didUpdate = true;
-        }
-        if (didUpdate) {
-          await fetch('/api/leads/' + encodeURIComponent(targetId), {
-            method: 'PATCH',
+    const res = await fetch('/api/leads/import-batch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ leads: mapped, defaultSource: 'local_sync', auteur: CURRENT_USER })
+    });
+    const json = await res.json();
+    if (json && json.ok) {
+      if (localEvents.length) {
+        for (const ev of localEvents) {
+          if (!ev || ev.type === 'creation') continue;
+          await fetch('/api/events', {
+            method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(patchBody)
+            body: JSON.stringify(ev)
           }).catch(() => {});
-          updated++;
-        } else {
-          skipped++;
         }
-      } else {
-        inserted++;
       }
-
-      // Sync any local events matching this lead to PostgreSQL events table
-      const matchedEvents = localEvents.filter(ev => String(ev.lead_id) === String(item.id));
-      for (const ev of matchedEvents) {
-        if (ev.type === 'creation') continue;
-        await fetch('/api/events', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ...ev, lead_id: String(targetId) })
-        }).catch(() => {});
-      }
-    }
-
-    if (errors === 0) {
       try {
         localStorage.removeItem('idarati_leads_db');
         localStorage.removeItem('idarati_events_db');
       } catch (e) {}
+      lastDbSignature = '';
+      updateLocalUploadBadge();
+      await loadFromDb(false);
+      toast(lang === 'fr'
+        ? `Local envoyé : +${json.inserted || 0} ajoutés, ${json.updated || 0} mis à jour, ${json.skipped || 0} ignorés`
+        : `تم رفع الطلبات المحلية: +${json.inserted || 0} جديد، ${json.updated || 0} محدث، ${json.skipped || 0} مكرر`, 5000);
+    } else {
+      toast((json && json.error) || t('tApiErr'), 5000);
     }
-
-    updateLocalUploadBadge();
-    await loadFromDb(true);
-    toast(lang === 'fr'
-      ? `Synchronisation terminée : +${inserted} ajoutés, ${updated} mis à jour, ${skipped} ignorés${errors ? ` (${errors} erreurs)` : ''}`
-      : `تمت المزامنة: +${inserted} طلب جديد، ${updated} محدث، ${skipped} مكرر متجاهل${errors ? ` (${errors} أخطاء)` : ''}`);
   } finally {
     if (btn) btn.disabled = false;
   }
 }
 
-async function pushAllLeadsToSheet() {
-  if (!appConfig.sheetUrl) return toast(t('stSheetHint'));
-  if (!leads.length) return toast(lang === 'fr' ? 'Aucune demande dans PostgreSQL' : 'لا توجد طلبات في قاعدة البيانات');
-  confirmAction(
-    lang === 'fr' ? 'Synchroniser tout vers Google Sheets ?' : 'مزامنة جميع الطلبات نحو Google Sheets؟',
-    lang === 'fr' ? ('Voulez-vous pousser les ' + leads.length + ' demandes vers Google Sheets ?') : ('هل تريد رفع جميع الطلبات (' + leads.length + ') إلى Google Sheets؟'),
-    lang === 'fr' ? 'Envoyer' : 'رفع ومزامنة',
-    async () => {
-      toast(lang === 'fr' ? 'Envoi en cours...' : 'جاري الرفع...');
-      const rev = [...leads].reverse();
-      for (const l of rev) {
-        try {
-          await fetch(appConfig.sheetUrl, {
-            method: 'POST',
-            mode: 'no-cors',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: new URLSearchParams({
-              action: 'add_lead',
-              skip_capi: '1',
-              full_name: l.full_name || '',
-              phone: l.phone || '',
-              email: l.email || '',
-              wilaya: l.wilaya || 'Alger',
-              company_name: l.company_name || '',
-              activity: l.activity || '',
-              source: l.source || 'railway_db',
-              page: l.page || 'Dashboard',
-              status: keyToStoredStatus(statusToKey(l.status)),
-              notes: l.notes || ''
-            })
-          });
-        } catch(e) {}
-        await new Promise(r => setTimeout(r, 120));
-      }
-      toast(lang === 'fr' ? 'Toutes les demandes ont été poussées' : 'تم رفع جميع الطلبات بنجاح');
-    }
-  );
-}
-
-function clearAllLeads(){
+function wipeAllDatabaseLeads() {
   confirmAction(
     t('wipeTitle'),
     t('wipeText'),
     t('stWipeBtn'),
     async () => {
       try {
-        localStorage.removeItem('idarati_leads_db');
-        localStorage.removeItem('idarati_events_db');
-        localStorage.removeItem('idarati_last_lead_time');
-      } catch(e) {}
-      isDbLoaded = false;
-      await loadFromDb(false);
-      toast(lang === 'fr' ? 'Cache nettoyé et données rechargées depuis PostgreSQL' : 'تم تنظيف الكاش وإعادة التحميل من PostgreSQL');
+        ++dbFetchSeq;
+        lastMutationAt = Date.now();
+        const res = await fetch('/api/leads/wipe-all', { method: 'POST' });
+        const json = await res.json();
+        if (!res.ok || !json || !json.ok) {
+          toast(t('tApiErr'), 5000);
+          return;
+        }
+        try {
+          localStorage.removeItem('idarati_leads_db');
+          localStorage.removeItem('idarati_events_db');
+          localStorage.removeItem('idarati_last_lead_time');
+          localStorage.removeItem('idarati_admin_cfg');
+        } catch (e) {}
+        leads = [];
+        events = [];
+        lastDbSignature = '';
+        closeDrawer();
+        updateLocalUploadBadge();
+        await loadFromDb(false);
+        toast(lang === 'fr' ? 'Base PostgreSQL vidée définitivement.' : 'تم حذف كل البيانات وتصفير قاعدة PostgreSQL نهائياً.', 4500);
+      } catch (e) {
+        toast(t('tApiErr'), 5000);
+      }
     }
   );
 }
+function clearAllLeads() { return wipeAllDatabaseLeads(); }
 
 function exportToCSV() {
   const headers = ['Date', 'Nom', 'Entreprise', 'Activité', 'Téléphone', 'Email', 'Wilaya', 'Source', 'Statut', 'Notes'];
@@ -3901,29 +3812,109 @@ function parseDelimitedText(text) {
   return rows.filter(r => r.some(c => String(c || '').trim() !== ''));
 }
 
-function parseFlexibleSheetDate(val) {
-  if (!val) return new Date().toISOString();
-  const s = String(val).trim();
-  const d1 = new Date(s);
-  if (!isNaN(d1.getTime()) && /\d{4}/.test(s) && !/^\d{1,2}[\/\-]/.test(s)) return d1.toISOString();
-  const m = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})(?:[,\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
-  if (m) {
-    const yr = m[3].length === 2 ? ('20' + m[3]) : m[3];
-    const dt = new Date(Date.UTC(+yr, +m[2] - 1, +m[1], Math.max(0, +(m[4] || 12) - 1), +(m[5] || 0), +(m[6] || 0)));
-    if (!isNaN(dt.getTime())) return dt.toISOString();
+function normalizeSheetDateString(val) {
+  if (!val) return '';
+  const arMap = {'٠':'0','١':'1','٢':'2','٣':'3','٤':'4','٥':'5','٦':'6','٧':'7','٨':'8','٩':'9'};
+  return String(val)
+    .replace(/[٠-٩]/g, d => arMap[d] || d)
+    .replace(/^['"\s]+|['"\s]+$/g, '')
+    .replace(/\u200e|\u200f|\u00a0/g, ' ')
+    .replace(/\s+[àa]\s+/gi, ' ')
+    .trim();
+}
+
+function detectCsvDateDayFirst(dateValues) {
+  let sawFirstGt12 = false, sawSecondGt12 = false;
+  for (const raw of dateValues) {
+    const s = normalizeSheetDateString(raw);
+    const m = s.match(/^(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{2,4})/);
+    if (!m) continue;
+    const a = parseInt(m[1], 10), b = parseInt(m[2], 10);
+    if (a > 12 && a <= 31) sawFirstGt12 = true;
+    if (b > 12 && b <= 31) sawSecondGt12 = true;
   }
-  return !isNaN(d1.getTime()) ? d1.toISOString() : new Date().toISOString();
+  if (sawSecondGt12 && !sawFirstGt12) return false; // MM/DD/YYYY (US Sheets locale)
+  return true; // Default DD/MM/YYYY
+}
+
+function parseFlexibleSheetDate(val, dayFirst = true) {
+  const s = normalizeSheetDateString(val);
+  if (!s) return null;
+
+  // 1) ISO or YYYY-MM-DD / YYYY/MM/DD with optional HH:MM(:SS) and Z/offset or local Algiers
+  const isoLike = s.match(/^(\d{4})[\/\-\.](\d{1,2})[\/\-\.](\d{1,2})(?:[T\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?(?:\.\d+)?(Z|[+-]\d{2}:?\d{2})?/i);
+  if (isoLike) {
+    if (isoLike[7]) {
+      const dIso = new Date(s);
+      if (!isNaN(dIso.getTime())) return dIso.toISOString();
+    }
+    const yr = +isoLike[1], mo = +isoLike[2], day = +isoLike[3];
+    let hr = isoLike[4] !== undefined ? +isoLike[4] : 12;
+    const min = isoLike[5] !== undefined ? +isoLike[5] : 0;
+    const sec = isoLike[6] !== undefined ? +isoLike[6] : 0;
+    if (/pm|م/i.test(s) && hr < 12) hr += 12;
+    if (/am|ص/i.test(s) && hr === 12) hr = 0;
+    if (mo >= 1 && mo <= 12 && day >= 1 && day <= 31) {
+      return new Date(Date.UTC(yr, mo - 1, day, hr - 1, min, sec)).toISOString();
+    }
+  }
+
+  // 2) DD/MM/YYYY or MM/DD/YYYY (auto-detected) + optional HH:MM(:SS) + AM/PM/ص/م
+  const m = s.match(/^(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{2,4})(?:[,\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
+  if (m) {
+    const yr = m[3].length === 2 ? Number('20' + m[3]) : Number(m[3]);
+    const p1 = Number(m[1]), p2 = Number(m[2]);
+    let day = dayFirst ? p1 : p2;
+    let mo = dayFirst ? p2 : p1;
+    if (mo > 12 && day <= 12) { const tmp = mo; mo = day; day = tmp; }
+    let hr = m[4] !== undefined ? Number(m[4]) : 12;
+    const min = m[5] !== undefined ? Number(m[5]) : 0;
+    const sec = m[6] !== undefined ? Number(m[6]) : 0;
+    if (/pm|م/i.test(s) && hr < 12) hr += 12;
+    if (/am|ص/i.test(s) && hr === 12) hr = 0;
+    if (mo >= 1 && mo <= 12 && day >= 1 && day <= 31) {
+      const dt = new Date(Date.UTC(yr, mo - 1, day, hr - 1, min, sec));
+      if (!isNaN(dt.getTime())) return dt.toISOString();
+    }
+  }
+
+  // 3) French/English month names ("22 oct. 2026 15:44")
+  const monthsFr = { janv:1, jan:1, fevr:2, feb:2, mars:3, mar:3, avr:4, apr:4, mai:5, may:5, juin:6, jun:6, juil:7, jul:7, aout:8, aug:8, sept:9, sep:9, oct:10, nov:11, dec:12 };
+  const normMoStr = s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const txtMatch = normMoStr.match(/(\d{1,2})[\s\-\.]+([a-z]{3,9})\.?[\s\-\.,]+(\d{2,4})(?:[\s,]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
+  if (txtMatch) {
+    const key4 = txtMatch[2].slice(0, 4), key3 = txtMatch[2].slice(0, 3);
+    const mo = monthsFr[key4] || monthsFr[key3];
+    if (mo) {
+      const yr = txtMatch[3].length === 2 ? Number('20' + txtMatch[3]) : Number(txtMatch[3]);
+      const day = Number(txtMatch[1]);
+      const hr = txtMatch[4] !== undefined ? Number(txtMatch[4]) : 12;
+      const min = txtMatch[5] !== undefined ? Number(txtMatch[5]) : 0;
+      const sec = txtMatch[6] !== undefined ? Number(txtMatch[6]) : 0;
+      return new Date(Date.UTC(yr, mo - 1, day, hr - 1, min, sec)).toISOString();
+    }
+  }
+
+  // 4) Fallback Date.parse ONLY if string clearly contains a 4-digit year
+  if (/\d{4}/.test(s)) {
+    const d1 = new Date(s);
+    if (!isNaN(d1.getTime())) return d1.toISOString();
+  }
+  return null;
 }
 
 function mapCsvRowsToLeads(rows) {
-  if (!rows || rows.length < 2) return [];
+  if (!rows || rows.length < 2) return { items: [], badDates: 0, sampleBadDate: '' };
   const hdr = rows[0].map(c => String(c || '').toLowerCase().trim());
-  const findCol = (keywords, fallbackIdx) => {
-    const idx = hdr.findIndex(h => keywords.some(k => h.includes(k)));
-    return idx !== -1 ? idx : fallbackIdx;
+  const findCol = (keywords, fallbackIdx, exclude = []) => {
+    for (const k of keywords) {
+      const idx = hdr.findIndex(h => h.includes(k) && !exclude.some(ex => h.includes(ex)));
+      if (idx !== -1) return idx;
+    }
+    return fallbackIdx;
   };
-  const cDate     = findCol(['date', 'horodateur', 'تاريخ', 'timestamp'], 0);
-  const cName     = findCol(['nom', 'full_name', 'name', 'الاسم'], 1);
+  const cDate     = findCol(['horodateur', 'timestamp', 'date de réception', 'date', 'created', 'تاريخ'], 0, ['rappel', 'modif']);
+  const cName     = findCol(['nom complet', 'full_name', 'full name', 'الاسم الكامل', 'الاسم', 'nom'], 1, ['sociét', 'societ', 'entreprise', 'souhait', 'company', 'الشركة']);
   const cCompany  = findCol(['sociét', 'societ', 'entreprise', 'company', 'شركة', 'مؤسسة'], 2);
   const cActivity = findCol(['activit', 'النشاط', 'نشاط'], 3);
   const cPhone    = findCol(['tél', 'tel', 'phone', 'mobile', 'هاتف', 'رقم'], 4);
@@ -3935,20 +3926,32 @@ function mapCsvRowsToLeads(rows) {
   const cStatus   = findCol(['statut', 'status', 'حالة'], 10);
   const cNotes    = findCol(['note', 'ملاحظ', 'تعليق'], 11);
 
-  return rows.slice(1).map((r, idx) => ({
-    date: parseFlexibleSheetDate(r[cDate]),
-    full_name: String(r[cName] || '').trim(),
-    company_name: String(r[cCompany] || '').trim(),
-    activity: String(r[cActivity] || '').trim(),
-    phone: String(r[cPhone] || '').trim().replace(/^'/, ''),
-    email: String(r[cEmail] || '').trim(),
-    wilaya: String(r[cWilaya] || 'Alger').trim() || 'Alger',
-    lang: String(r[cLang] || 'ar').trim() || 'ar',
-    source: String(r[cSource] || 'google_sheet_csv').trim() || 'google_sheet_csv',
-    page: String(r[cPage] || '').trim(),
-    status: keyToStoredStatus(statusToKey(r[cStatus] || 'Nouveau')),
-    notes: String(r[cNotes] || '').trim()
-  })).filter(x => x.full_name && x.phone);
+  const dayFirst = detectCsvDateDayFirst(rows.slice(1).map(r => r[cDate]));
+  let badDates = 0, sampleBadDate = '';
+  const items = rows.slice(1).map((r, idx) => {
+    const rawDateStr = String(r[cDate] || '').trim();
+    const parsedIso = parseFlexibleSheetDate(rawDateStr, dayFirst);
+    if (rawDateStr && !parsedIso) {
+      badDates++;
+      if (!sampleBadDate) sampleBadDate = rawDateStr;
+    }
+    return {
+      date: parsedIso || new Date(Date.now() - idx * 1000).toISOString(),
+      full_name: String(r[cName] || '').trim(),
+      company_name: String(r[cCompany] || '').trim(),
+      activity: String(r[cActivity] || '').trim(),
+      phone: String(r[cPhone] || '').trim().replace(/^'/, ''),
+      email: String(r[cEmail] || '').trim(),
+      wilaya: String(r[cWilaya] || 'Alger').trim() || 'Alger',
+      lang: String(r[cLang] || 'ar').trim() || 'ar',
+      source: String(r[cSource] || 'google_sheet_csv').trim() || 'google_sheet_csv',
+      page: String(r[cPage] || '').trim(),
+      status: keyToStoredStatus(statusToKey(r[cStatus] || 'Nouveau')),
+      notes: String(r[cNotes] || '').trim()
+    };
+  }).filter(x => x.full_name && x.phone);
+
+  return { items, badDates, sampleBadDate };
 }
 
 async function importSheetCSV(e) {
@@ -3957,13 +3960,22 @@ async function importSheetCSV(e) {
   const text = await file.text();
   e.target.value = '';
   const rows = parseDelimitedText(text);
-  const items = mapCsvRowsToLeads(rows);
+  const { items, badDates, sampleBadDate } = mapCsvRowsToLeads(rows);
   if (!items.length) {
     toast(lang === 'fr' ? 'Aucune ligne valide trouvée dans le CSV.' : 'لم يتم العثور على طلبات صالحة داخل ملف CSV.', 5000);
     return;
   }
-  toast(lang === 'fr' ? `Importation de ${items.length} demandes CSV vers PostgreSQL...` : `جاري استيراد ${items.length} طلب من CSV إلى PostgreSQL...`);
+  if (badDates > 0) {
+    toast(lang === 'fr'
+      ? `Attention : ${badDates} date(s) non reconnue(s) (ex: "${sampleBadDate}")`
+      : `تنبيه: ${badDates} تاريخ لم يُتعرف على صيغته (مثال: "${sampleBadDate}")`, 5500);
+  } else {
+    toast(lang === 'fr' ? `Importation de ${items.length} demandes CSV vers PostgreSQL...` : `جاري استيراد ${items.length} طلب من CSV إلى PostgreSQL...`);
+  }
   try {
+    ++dbFetchSeq;
+    lastMutationAt = Date.now();
+    lastDbSignature = '';
     const res = await fetch('/api/leads/import-batch', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -3971,7 +3983,7 @@ async function importSheetCSV(e) {
     });
     const json = await res.json();
     if (json && json.ok) {
-      await loadFromDb(true);
+      await loadFromDb(false);
       toast(lang === 'fr'
         ? `CSV importé : +${json.inserted} ajoutés, ${json.updated} mis à jour, ${json.skipped} doublons ignorés`
         : `تم استيراد CSV: +${json.inserted} طلب جديد، ${json.updated} محدث، ${json.skipped} مكرر`, 5500);
@@ -4091,20 +4103,24 @@ function init(){
   document.querySelectorAll('[data-act]').forEach(b => {
     b.onclick = async () => {
       const act = b.dataset.act;
-      if (act === 'sync') injectSheetLeadsToRailway();
+      if (act === 'sync') loadFromDb(false);
       else if (act === 'csv') exportToCSV();
       else if (act === 'pdf') exportToPDF();
       else if (act === 'dedupe') {
         try {
+          ++dbFetchSeq;
+          lastMutationAt = Date.now();
           const res = await fetch('/api/leads/dedupe', { method: 'POST' });
           const json = await res.json();
           toast(t('tDedupe', (json && json.removed) || 0));
+          lastDbSignature = '';
           await loadFromDb(true);
         } catch(e) {
           toast(t('tApiErr'));
         }
       }
-      else if (act === 'relay') injectSheetLeadsToRailway();
+      else if (act === 'relay') document.querySelector('#importCsvBtn input')?.click();
+      else if (act === 'wipe') wipeAllDatabaseLeads();
     };
   });
 

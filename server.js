@@ -168,20 +168,7 @@ async function initDb() {
 
       dbConnected = true;
       dbInitError = null;
-      console.log('[DB] PostgreSQL tables "leads", "events", and "users" verified/created successfully.');
-
-      // Always sync/import historical & any missed leads from Google Sheets on every server startup (deduped by normalized phone)
-      const countRes = await pool.query('SELECT COUNT(*) FROM leads');
-      const count = parseInt(countRes.rows[0].count, 10);
-      const sheetUrl = process.env.SHEET_URL || process.env.GOOGLE_SHEET_URL;
-      if (sheetUrl) {
-        console.log(`[DB] Startup sync: PostgreSQL currently holds ${count} lead(s). Synchronizing with Google Sheets (deduped by phone)...`);
-        syncSheetLeads(sheetUrl)
-          .then(r => console.log(`[DB] Startup Google Sheets sync OK: total=${r.total}, inserted=${r.inserted}, updated=${r.updated}, skipped=${r.skipped}`))
-          .catch(e => console.error('[DB] Startup Google Sheets sync FAILED:', e.message));
-      } else {
-        console.warn('[DB] Startup Google Sheets sync skipped: SHEET_URL environment variable is not configured.');
-      }
+      console.log('[DB] PostgreSQL tables "leads", "events", and "users" verified/created successfully (standalone PostgreSQL mode).');
     } catch (err) {
       dbConnected = false;
       dbInitError = err.message;
@@ -800,19 +787,46 @@ app.post(['/api/leads', '/api/orders', '/api/submit'], async (req, res) => {
         isDuplicate = true;
         const existing = existCheck.rows[0];
         savedLeadId = existing.id;
-        const dupTag = `إعادة إرسال طلب: ${new Date().toLocaleDateString('fr-DZ')}`;
-        const mergedNotes = (existing.notes ? existing.notes + ' | ' : '') + (newLead.notes || dupTag);
-        const updRes = await pool.query(
-          'UPDATE leads SET notes = $1 WHERE id = $2 RETURNING *',
-          [mergedNotes, existing.id]
-        );
-        savedRow = updRes.rows[0] || existing;
 
-        await pool.query(
-          `INSERT INTO events (id, lead_id, type, ancien_statut, nouveau_statut, note, date_rappel, auteur, created_at)
-           VALUES ($1, $2, 'note', '', '', $3, '', $4, CURRENT_TIMESTAMP)`,
-          ['ev-dup-' + Date.now() + '-' + crypto.randomBytes(3).toString('hex'), existing.id, newLead.notes || dupTag, createdBy]
-        );
+        // Avoid exponential duplication: only append genuinely new distinct note content
+        let mergedNotes = existing.notes || '';
+        const incomingNote = newLead.notes || '';
+        const existingSegments = mergedNotes.split('|').map(x => x.trim()).filter(Boolean);
+        let noteAddedToLog = '';
+
+        if (incomingNote && !existingSegments.includes(incomingNote) && !mergedNotes.includes(incomingNote)) {
+          mergedNotes = (mergedNotes ? mergedNotes + ' | ' : '') + incomingNote;
+          noteAddedToLog = incomingNote;
+          const updRes = await pool.query(
+            'UPDATE leads SET notes = $1 WHERE id = $2 RETURNING *',
+            [mergedNotes, existing.id]
+          );
+          savedRow = updRes.rows[0] || existing;
+        } else {
+          savedRow = existing;
+        }
+
+        const isManualReq = ['direct', 'Dashboard', 'phone', 'walkin', 'referral', 'local_sync', 'csv_import'].includes(sourceVal) || Boolean(body.manual);
+        if (noteAddedToLog) {
+          await pool.query(
+            `INSERT INTO events (id, lead_id, type, ancien_statut, nouveau_statut, note, date_rappel, auteur, created_at)
+             VALUES ($1, $2, 'note', '', '', $3, '', $4, CURRENT_TIMESTAMP)`,
+            ['ev-dup-' + Date.now() + '-' + crypto.randomBytes(3).toString('hex'), existing.id, noteAddedToLog, createdBy]
+          );
+        } else if (!isManualReq) {
+          // Only record a quiet landing re-submission event if no identical note was created in the last 60s
+          const recentDup = await pool.query(
+            `SELECT id FROM events WHERE lead_id = $1 AND type = 'note' AND note = 'Nouvelle soumission avec le même numéro' AND created_at > CURRENT_TIMESTAMP - INTERVAL '60 seconds' LIMIT 1`,
+            [existing.id]
+          );
+          if (recentDup.rows.length === 0) {
+            await pool.query(
+              `INSERT INTO events (id, lead_id, type, ancien_statut, nouveau_statut, note, date_rappel, auteur, created_at)
+               VALUES ($1, $2, 'note', '', '', 'Nouvelle soumission avec le même numéro', '', $3, CURRENT_TIMESTAMP)`,
+              ['ev-dup-' + Date.now() + '-' + crypto.randomBytes(3).toString('hex'), existing.id, createdBy]
+            );
+          }
+        }
       } else {
         const insRes = await pool.query(
           `INSERT INTO leads (
@@ -855,22 +869,29 @@ app.post(['/api/leads', '/api/orders', '/api/submit'], async (req, res) => {
         isDuplicate = true;
         const existing = fallbackLeads[existingIdx];
         savedLeadId = existing.id;
-        const dupTag = `إعادة إرسال طلب: ${new Date().toLocaleDateString('fr-DZ')}`;
-        existing.notes = (existing.notes ? existing.notes + ' | ' : '') + (newLead.notes || dupTag);
-        writeFallbackLeads(fallbackLeads);
+        const incomingNote = newLead.notes || '';
+        const existingSegments = (existing.notes || '').split('|').map(x => x.trim()).filter(Boolean);
+        let noteAddedToLog = '';
+        if (incomingNote && !existingSegments.includes(incomingNote) && !(existing.notes || '').includes(incomingNote)) {
+          existing.notes = (existing.notes ? existing.notes + ' | ' : '') + incomingNote;
+          noteAddedToLog = incomingNote;
+          writeFallbackLeads(fallbackLeads);
+        }
         savedRow = existing;
-        fallbackEvents.unshift({
-          id: 'ev-dup-' + Date.now() + '-' + crypto.randomBytes(3).toString('hex'),
-          lead_id: existing.id,
-          type: 'note',
-          ancien_statut: '',
-          nouveau_statut: '',
-          note: newLead.notes || dupTag,
-          date_rappel: '',
-          auteur: createdBy,
-          created_at: new Date().toISOString()
-        });
-        writeFallbackEvents(fallbackEvents);
+        if (noteAddedToLog) {
+          fallbackEvents.unshift({
+            id: 'ev-dup-' + Date.now() + '-' + crypto.randomBytes(3).toString('hex'),
+            lead_id: existing.id,
+            type: 'note',
+            ancien_statut: '',
+            nouveau_statut: '',
+            note: noteAddedToLog,
+            date_rappel: '',
+            auteur: createdBy,
+            created_at: new Date().toISOString()
+          });
+          writeFallbackEvents(fallbackEvents);
+        }
       } else {
         fallbackLeads.unshift(newLead);
         writeFallbackLeads(fallbackLeads);
@@ -889,14 +910,8 @@ app.post(['/api/leads', '/api/orders', '/api/submit'], async (req, res) => {
       }
     }
 
-    // 2) Asynchronous, non-blocking Sheet Backup & Meta CAPI (never delays or fails PostgreSQL save)
-    const isManualSource = ['direct', 'Dashboard', 'phone', 'walkin', 'referral'].includes(sourceVal) || Boolean(body.manual);
-    if (!body.skip_sheet_forward) {
-      void forwardToGoogleSheet(
-        { ...newLead, id: savedLeadId },
-        isManualSource ? 'add_lead' : undefined
-      ).catch(err => console.warn('[Sheet Backup] Unhandled async error:', err.message));
-    }
+    // 2) Dispatch Meta CAPI asynchronously (no Google Sheets forwarding so deleted leads never resurrect)
+    const isManualSource = ['direct', 'Dashboard', 'phone', 'walkin', 'referral', 'local_sync', 'csv_import'].includes(sourceVal) || Boolean(body.manual);
     if (!body.skip_capi && !isManualSource) {
       void dispatchMetaCapi({ ...newLead, id: savedLeadId }).catch(err =>
         console.warn('[Meta CAPI] Unhandled async error:', err.message)
@@ -1129,6 +1144,23 @@ app.post('/api/leads/dedupe', async (req, res) => {
     return res.json({ ok: true, removed });
   } catch (err) {
     console.error('[API Leads Dedupe] Error:', err);
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+// WIPE ALL LEADS & EVENTS IN POSTGRESQL (POST /api/leads/wipe-all)
+app.post('/api/leads/wipe-all', async (req, res) => {
+  try {
+    if (pool) {
+      await pool.query('TRUNCATE TABLE events, leads');
+    } else {
+      writeFallbackLeads([]);
+      writeFallbackEvents([]);
+    }
+    console.log('[DB] All leads and events permanently wiped via /api/leads/wipe-all');
+    return res.json({ ok: true, wiped: true });
+  } catch (err) {
+    console.error('[API Wipe All] Error:', err);
     res.status(500).json({ ok: false, error: err.message });
   }
 });
