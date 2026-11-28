@@ -111,7 +111,7 @@
   .presets button:hover{color:var(--text)}
   .presets button.on{background:var(--accent-soft);color:var(--accent-text);font-weight:700}
   body.view-analytics .table-only{display:none !important}
-  body.view-admin .filters, body.view-admin #kpis, body.view-admin #funnel, body.view-admin #addBtn, body.view-admin #importSheetBtn{display:none !important}
+  body.view-admin .filters, body.view-admin #kpis, body.view-admin #funnel, body.view-admin #addBtn, body.view-admin #importSheetBtn, body.view-admin #uploadLocalBtn{display:none !important}
 
   /* ---------- Admin pages ---------- */
   .adm{max-width:960px;width:100%;margin:18px auto 0;display:flex;flex-direction:column;gap:14px}
@@ -612,7 +612,8 @@
       </div>
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
         <span class="px-status" id="dbStatusBadge" title="PostgreSQL"><i style="width:7px;height:7px;border-radius:50%;background:currentColor"></i><span id="dbStatusText">PostgreSQL...</span></span>
-        <button class="btn-line table-only" id="importSheetBtn" type="button" onclick="injectSheetLeadsToRailway()"><svg class="i sm"><use href="#i-bolt"/></svg><span data-t="importSheetBtn"></span></button>
+        <button class="btn-line" id="uploadLocalBtn" type="button" onclick="uploadLocalLeadsToPostgres()"><svg class="i sm"><use href="#i-upload"/></svg><span data-t="uploadLocalBtn"></span><span class="pill-count" id="localUploadCount" style="display:none;margin-inline-start:4px"></span></button>
+        <button class="btn-line" id="importSheetBtn" type="button" onclick="injectSheetLeadsToRailway()"><svg class="i sm"><use href="#i-bolt"/></svg><span data-t="importSheetBtn"></span></button>
         <button class="btn-primary" id="addBtn"><svg class="i sm"><use href="#i-plus"/></svg><span data-t="newLead"></span></button>
       </div>
     </header>
@@ -779,7 +780,7 @@ const I18N = {
     tCall:'إعادة اتصال', tMeet:'موعد', remaining:'متبقي', overdue:'متأخر', today:'اليوم', tomorrow:'غداً', dayShort:'يوم',
     schedCallTitle:n=>`متى نعيد الاتصال بـ ${n}؟`, schedMeetTitle:n=>`تحديد موعد مع ${n}`, schedText:'اختر وقتاً سريعاً أو حدّد التاريخ والساعة بدقة.',
     q1h:'بعد ساعة', q3h:'بعد 3 ساعات', qEve:'اليوم 17:00', qTonight18:'اليوم 18:00', qTom:'غداً 10:00', qTom10:'غداً 10:00', qAfter:'بعد غد 10:00', q2d:'بعد يومين 10:00', schedNotePh:'ملاحظة (اختياري)', save:'حفظ الموعد',
-    importSheetBtn:'استيراد Google Sheets', dbConnected:'PostgreSQL متصل', dbFallback:'وضع JSON محلي', dbOffline:'انقطع الاتصال بالخادم', tApiErr:'خطأ في الاتصال بقاعدة البيانات', emptyDb:'لا توجد طلبات حالياً في PostgreSQL. يمكنك استيراد الطلبات السابقة من Google Sheets.',
+    importSheetBtn:'مزامنة الطلبات من Google Sheets', uploadLocalBtn:'رفع/مزامنة الطلبات المحلية', dbConnected:'PostgreSQL متصل', dbFallback:'وضع JSON محلي', dbOffline:'انقطع الاتصال بالخادم', tApiErr:'خطأ في الاتصال بقاعدة البيانات', emptyDb:'لا توجد طلبات حالياً في PostgreSQL. يمكنك مزامنة الطلبات من Google Sheets أو رفع الطلبات المحلية.',
     dueLbl:'الموعد القادم', edit:'تعديل', evResched:'تعديل الموعد', tScheduled:(n,d)=>`موعد ${n}: ${d}`,
     evCreationSheet:'تم استيراد الطلب من Google Sheets', evRappelProg:d=>`موعد اتصال: ${d}`, evRappelDone:'تم إنجاز الموعد', evAppel:'اتصال هاتفي', evWhatsapp:'رسالة WhatsApp', evSuppr:'حذف الطلب',
     secLate:'فات موعدها', secToday:'اليوم', secNew24:'جديدة لم تُعالج > 24 سا', secNoAnswer:'لم يرد — بانتظار إعادة الاتصال',
@@ -852,7 +853,7 @@ const I18N = {
     tCall:'Rappel', tMeet:'Rendez-vous', remaining:'Restant', overdue:'En retard', today:'Aujourd’hui', tomorrow:'Demain', dayShort:'j',
     schedCallTitle:n=>`Quand rappeler ${n} ?`, schedMeetTitle:n=>`Fixer un RDV avec ${n}`, schedText:'Choisissez un créneau rapide ou une date précise.',
     q1h:'Dans 1 h', q3h:'Dans 3 h', qEve:'Aujourd’hui 17:00', qTonight18:'Ce soir 18h', qTom:'Demain 10:00', qTom10:'Demain 10:00', qAfter:'Après-demain 10:00', q2d:'Dans 2 jours', schedNotePh:'Note (facultatif)', save:'Enregistrer',
-    importSheetBtn:'Importer Google Sheets', dbConnected:'PostgreSQL connecté', dbFallback:'Mode JSON local', dbOffline:'Serveur hors ligne', tApiErr:'Erreur de synchronisation avec PostgreSQL', emptyDb:'Aucune demande dans PostgreSQL pour le moment. Importez vos demandes depuis Google Sheets ou ajoutez-en une.',
+    importSheetBtn:'Synchroniser Google Sheets', uploadLocalBtn:'Envoyer les demandes locales', dbConnected:'PostgreSQL connecté', dbFallback:'Mode JSON local', dbOffline:'Serveur hors ligne', tApiErr:'Erreur de synchronisation avec PostgreSQL', emptyDb:'Aucune demande dans PostgreSQL pour le moment. Synchronisez Google Sheets ou envoyez vos demandes locales.',
     dueLbl:'Prochain rendez-vous', edit:'Modifier', evResched:'RDV modifié', tScheduled:(n,d)=>`RDV ${n} : ${d}`,
     evCreationSheet:'Demande importée depuis Google Sheets', evRappelProg:d=>`Rappel programmé : ${d}`, evRappelDone:'Rappel effectué', evAppel:'Appel téléphonique', evWhatsapp:'Message WhatsApp', evSuppr:'Demande supprimée',
     secLate:'En retard', secToday:'Aujourd’hui', secNew24:'Nouveaux non traités > 24 h', secNoAnswer:'Pas de réponse à relancer',
@@ -1335,17 +1336,9 @@ async function loadFromDb(silent = false) {
 
     const [leadsRes, eventsRes, healthRes, cfgRes] = await Promise.all(reqs);
 
+    let healthData = null;
     if (healthRes && healthRes.ok) {
-      const h = await healthRes.json().catch(() => null);
-      if (h) {
-        if (h.database === 'postgres' && h.dbConnected) {
-          updateDbBadge('postgres', t('dbConnected'));
-        } else if (h.database === 'none') {
-          updateDbBadge('fallback', t('dbFallback'));
-        } else {
-          updateDbBadge('error', t('dbOffline'));
-        }
-      }
+      healthData = await healthRes.json().catch(() => null);
     }
 
     if (cfgRes && cfgRes.ok) {
@@ -1376,11 +1369,21 @@ async function loadFromDb(silent = false) {
     leads = leadsJson.data.map(normalizeServerLead);
     isDbLoaded = true;
 
-    if (!healthRes) {
+    const totalLabel = ` (${leads.length})`;
+    if (healthData) {
+      if (healthData.database === 'postgres' && healthData.dbConnected) {
+        updateDbBadge('postgres', t('dbConnected') + totalLabel);
+      } else if (healthData.database === 'none') {
+        updateDbBadge('fallback', t('dbFallback') + totalLabel);
+      } else {
+        updateDbBadge('error', t('dbOffline'));
+      }
+    } else {
       updateDbBadge(leadsJson.database === 'postgres' ? 'postgres' : 'fallback',
-        leadsJson.database === 'postgres' ? t('dbConnected') : t('dbFallback'));
+        (leadsJson.database === 'postgres' ? t('dbConnected') : t('dbFallback')) + totalLabel);
     }
 
+    updateLocalUploadBadge();
     renderAll();
   } catch (err) {
     console.warn('[CRM] PostgreSQL load error:', err.message);
@@ -3512,6 +3515,154 @@ async function injectSheetLeadsToRailway(silent = false) {
   }
 }
 
+function getLocalCachedLeads() {
+  try {
+    const raw = localStorage.getItem('idarati_leads_db');
+    if (!raw) return [];
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? arr.filter(x => x && (x.full_name || x.name) && x.phone) : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function getLocalCachedEvents() {
+  try {
+    const raw = localStorage.getItem('idarati_events_db');
+    if (!raw) return [];
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? arr : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function updateLocalUploadBadge() {
+  const cntEl = $('#localUploadCount');
+  if (!cntEl) return;
+  const count = getLocalCachedLeads().length;
+  cntEl.textContent = count;
+  cntEl.style.display = count > 0 ? 'inline-flex' : 'none';
+}
+
+async function uploadLocalLeadsToPostgres() {
+  const localLeads = getLocalCachedLeads();
+  if (!localLeads.length) {
+    toast(lang === 'fr' ? 'Aucune demande locale dans ce navigateur.' : 'لا توجد طلبات محلية محفوظة في هذا المتصفح.');
+    updateLocalUploadBadge();
+    return;
+  }
+  const localEvents = getLocalCachedEvents();
+  const btn = $('#uploadLocalBtn');
+  if (btn) btn.disabled = true;
+  toast(lang === 'fr' ? `Envoi de ${localLeads.length} demande(s) locale(s) vers PostgreSQL...` : `جاري رفع ${localLeads.length} طلب محلي إلى قاعدة بيانات PostgreSQL...`);
+
+  let inserted = 0, updated = 0, skipped = 0, errors = 0;
+  try {
+    for (const item of [...localLeads].reverse()) {
+      const fullName = (item.full_name || item.name || '').trim();
+      const phone = (item.phone || '').trim();
+      if (!fullName || !phone) { skipped++; continue; }
+
+      const stStored = keyToStoredStatus(statusToKey(item.status));
+      const payload = {
+        id: item.id || ('IDR-LOC-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6)),
+        full_name: fullName,
+        company_name: (item.company_name || item.company || '').trim(),
+        activity: (item.activity || '').trim(),
+        phone,
+        email: (item.email || '').trim(),
+        wilaya: item.wilaya || 'Alger',
+        lang: item.lang || 'ar',
+        source: item.source || 'local_sync',
+        page: item.page || 'Dashboard',
+        status: stStored,
+        notes: (item.notes || '').trim(),
+        created_at: item.date || item.created_at || item.createdAt || new Date().toISOString(),
+        date_rappel: item.date_rappel || (item.dueAt ? new Date(item.dueAt).toISOString() : null),
+        type_rappel: item.type_rappel || null,
+        rappel_statut: item.rappel_statut || '',
+        tentatives: Number(item.tentatives || 0),
+        auteur: CURRENT_USER,
+        manual: true,
+        skip_capi: true,
+        skip_sheet_forward: true
+      };
+
+      const res = await syncLeadAdd(payload);
+      if (!res || !res.ok) {
+        errors++;
+        continue;
+      }
+
+      const targetId = res.id || payload.id;
+      if (res.duplicate) {
+        const srv = res.data || {};
+        const srvKey = statusToKey(srv.status);
+        const locKey = statusToKey(stStored);
+        let didUpdate = false;
+        const patchBody = {};
+        if (locKey !== 'new' && srvKey === 'new') {
+          patchBody.status = stStored;
+          didUpdate = true;
+        }
+        if (payload.notes && !(srv.notes || '').includes(payload.notes)) {
+          patchBody.notes = (srv.notes ? srv.notes + ' | ' : '') + payload.notes;
+          didUpdate = true;
+        }
+        if (payload.date_rappel && !srv.date_rappel) {
+          patchBody.date_rappel = payload.date_rappel;
+          patchBody.type_rappel = payload.type_rappel || 'rappel';
+          patchBody.rappel_statut = payload.rappel_statut || 'a_faire';
+          didUpdate = true;
+        }
+        if ((payload.tentatives || 0) > (srv.tentatives || 0)) {
+          patchBody.tentatives = payload.tentatives;
+          didUpdate = true;
+        }
+        if (didUpdate) {
+          await fetch('/api/leads/' + encodeURIComponent(targetId), {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(patchBody)
+          }).catch(() => {});
+          updated++;
+        } else {
+          skipped++;
+        }
+      } else {
+        inserted++;
+      }
+
+      // Sync any local events matching this lead to PostgreSQL events table
+      const matchedEvents = localEvents.filter(ev => String(ev.lead_id) === String(item.id));
+      for (const ev of matchedEvents) {
+        if (ev.type === 'creation') continue;
+        await fetch('/api/events', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...ev, lead_id: String(targetId) })
+        }).catch(() => {});
+      }
+    }
+
+    if (errors === 0) {
+      try {
+        localStorage.removeItem('idarati_leads_db');
+        localStorage.removeItem('idarati_events_db');
+      } catch (e) {}
+    }
+
+    updateLocalUploadBadge();
+    await loadFromDb(true);
+    toast(lang === 'fr'
+      ? `Synchronisation terminée : +${inserted} ajoutés, ${updated} mis à jour, ${skipped} ignorés${errors ? ` (${errors} erreurs)` : ''}`
+      : `تمت المزامنة: +${inserted} طلب جديد، ${updated} محدث، ${skipped} مكرر متجاهل${errors ? ` (${errors} أخطاء)` : ''}`);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
 async function pushAllLeadsToSheet() {
   if (!appConfig.sheetUrl) return toast(t('stSheetHint'));
   if (!leads.length) return toast(lang === 'fr' ? 'Aucune demande dans PostgreSQL' : 'لا توجد طلبات في قاعدة البيانات');
@@ -3773,15 +3924,11 @@ function render(){
 
 /* ================= INITIALIZATION & EVENT LISTENERS ================= */
 function init(){
-  try {
-    localStorage.removeItem('idarati_leads_db');
-    localStorage.removeItem('idarati_events_db');
-  } catch(e) {}
-
   loadConfig();
   checkAuth();
   setTheme(appConfig.theme || 'light');
   applyStatic();
+  updateLocalUploadBadge();
   
   const savedAdmin = store.get('crm-admin');
   setAdmin(savedAdmin === '1');

@@ -1189,18 +1189,13 @@ form.addEventListener("submit", function(e){
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(postPayload),
-    signal: (typeof AbortSignal !== "undefined" && AbortSignal.timeout) ? AbortSignal.timeout(10000) : undefined
+    signal: (typeof AbortSignal !== "undefined" && AbortSignal.timeout) ? AbortSignal.timeout(25000) : undefined
   })
     .then(function(res){ if (!res.ok) throw new Error("HTTP " + res.status); return res.json(); })
     .then(function(json){ if (!json || !json.ok) throw new Error((json && json.error) || "API error"); done(json.id || requestId); })
-    .catch(function(){
-      if (C.SHEET_URL) {
-        fetch(C.SHEET_URL, { method: "POST", mode: "no-cors", body: data })
-          .then(function(){ done(requestId); })
-          .catch(function(){ btn.disabled=false; btn.textContent=T[lang].submit; status.className="status err"; status.textContent=T[lang].e_send; });
-      } else {
-        btn.disabled=false; btn.textContent=T[lang].submit; status.className="status err"; status.textContent=T[lang].e_send;
-      }
+    .catch(function(err){
+      console.error("Failed to save lead via /api/leads:", err);
+      btn.disabled=false; btn.textContent=T[lang].submit; status.className="status err"; status.textContent=T[lang].e_send;
     });
 });
 

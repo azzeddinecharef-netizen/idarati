@@ -170,13 +170,17 @@ async function initDb() {
       dbInitError = null;
       console.log('[DB] PostgreSQL tables "leads", "events", and "users" verified/created successfully.');
 
-      // Auto-inject leads from Google Sheets non-blockingly if database is currently empty
+      // Always sync/import historical & any missed leads from Google Sheets on every server startup (deduped by normalized phone)
       const countRes = await pool.query('SELECT COUNT(*) FROM leads');
       const count = parseInt(countRes.rows[0].count, 10);
       const sheetUrl = process.env.SHEET_URL || process.env.GOOGLE_SHEET_URL;
-      if (count === 0 && sheetUrl) {
-        console.log('[DB] PostgreSQL table "leads" is empty. Auto-injecting existing orders from Google Sheets...');
-        syncSheetLeads(sheetUrl).catch(e => console.warn('[DB] Auto-sync sheet error:', e.message));
+      if (sheetUrl) {
+        console.log(`[DB] Startup sync: PostgreSQL currently holds ${count} lead(s). Synchronizing with Google Sheets (deduped by phone)...`);
+        syncSheetLeads(sheetUrl)
+          .then(r => console.log(`[DB] Startup Google Sheets sync OK: total=${r.total}, inserted=${r.inserted}, updated=${r.updated}, skipped=${r.skipped}`))
+          .catch(e => console.error('[DB] Startup Google Sheets sync FAILED:', e.message));
+      } else {
+        console.warn('[DB] Startup Google Sheets sync skipped: SHEET_URL environment variable is not configured.');
       }
     } catch (err) {
       dbConnected = false;
@@ -219,14 +223,20 @@ async function syncSheetLeads(sheetUrl) {
   const response = await fetch(fetchUrl, {
     method: 'GET',
     redirect: 'follow',
-    signal: AbortSignal.timeout(15000)
+    signal: AbortSignal.timeout(20000)
   });
+  const rawBody = await response.text();
   if (!response.ok) {
-    throw new Error(`Google Sheets returned HTTP ${response.status}`);
+    throw new Error(`Google Sheets returned HTTP ${response.status}: ${rawBody.slice(0, 160)}`);
   }
-  const json = await response.json();
+  let json;
+  try {
+    json = JSON.parse(rawBody);
+  } catch (parseErr) {
+    throw new Error(`Google Sheets did not return valid JSON (ensure Web App executes as "Me" and access is "Anyone"): ${rawBody.slice(0, 140)}`);
+  }
   if (!json || !json.ok || !Array.isArray(json.leads)) {
-    throw new Error('Invalid response from Google Sheets');
+    throw new Error(`Unexpected JSON from Google Sheets: ${JSON.stringify(json).slice(0, 160)}`);
   }
 
   // Process oldest -> newest if get_leads returned newest -> oldest

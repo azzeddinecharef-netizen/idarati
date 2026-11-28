@@ -204,7 +204,7 @@ function doGet(e) {
 
       leads.push({
         id: 'lead-row-' + i,
-        date: r[0] ? new Date(r[0]).toISOString() : new Date().toISOString(),
+        date: safeIsoDate_(r[0]),
         full_name: String(r[1] || ''),
         company_name: String(r[2] || ''),
         activity: String(r[3] || ''),
@@ -402,6 +402,20 @@ function formatPhoneForStorage_(p) {
 function clean_(v) {
   v = String(v == null ? '' : v).trim().slice(0, 300);
   return /^[=+\-@]/.test(v) ? "'" + v : v;
+}
+
+function safeIsoDate_(v) {
+  if (!v) return new Date().toISOString();
+  if (v instanceof Date && !isNaN(v.getTime())) return v.toISOString();
+  const d1 = new Date(v);
+  if (!isNaN(d1.getTime())) return d1.toISOString();
+  const m = String(v).match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})(?:\s+(\d{1,2}):(\d{2}))?/);
+  if (m) {
+    const yr = m[3].length === 2 ? ('20' + m[3]) : m[3];
+    const d2 = new Date(Date.UTC(+yr, +m[2] - 1, +m[1], +(m[4] || 12) - 1, +(m[5] || 0)));
+    if (!isNaN(d2.getTime())) return d2.toISOString();
+  }
+  return new Date().toISOString();
 }
 
 function json_(o) {
