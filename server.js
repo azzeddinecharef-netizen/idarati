@@ -7,8 +7,6 @@ const express = require('express');
 const cors = require('cors');
 const path = require('path');
 const fs = require('fs');
-const https = require('https');
-const http = require('http');
 const crypto = require('crypto');
 require('dotenv').config();
 
@@ -23,9 +21,12 @@ app.use(express.urlencoded({ extended: true, limit: '2mb' }));
 // Database initialization
 let pool = null;
 let dbType = 'none';
+let dbConnected = false;
+let dbInitError = null;
 const dataDir = path.join(__dirname, 'data');
 const fallbackDbFile = path.join(dataDir, 'leads.json');
 const fallbackEventsFile = path.join(dataDir, 'events.json');
+const fallbackUsersFile = path.join(dataDir, 'users.json');
 
 const databaseUrl = process.env.DATABASE_URL || process.env.DATABASE_PUBLIC_URL || process.env.PGURL;
 
@@ -44,7 +45,30 @@ if (databaseUrl && (databaseUrl.startsWith('postgres://') || databaseUrl.startsW
   }
 }
 
-// Auto-create PostgreSQL table if connected
+// SQL expression to normalize Algerian phones (strips non-digits and leading +213/00213/0)
+const PG_PHONE_EXPR = "REGEXP_REPLACE(REGEXP_REPLACE(phone, '[^0-9]', '', 'g'), '^(00213|213)?0*', '')";
+
+// Helper: Canonical Algerian phone digits key for deduplication
+function phoneKey(p) {
+  if (!p) return '';
+  let s = String(p).replace(/\D/g, '');
+  if (s.startsWith('00213')) s = s.slice(5);
+  else if (s.startsWith('213')) s = s.slice(3);
+  s = s.replace(/^0+/, '');
+  return s;
+}
+
+// Helper: Clean raw phone formatting
+function normalizePhone(p) {
+  if (!p) return '';
+  return String(p).replace(/[\s.\-()']/g, '').trim();
+}
+
+function getDefaultPin() {
+  return (process.env.ADMIN_PIN || 'admin2026').trim();
+}
+
+// Auto-create PostgreSQL tables (leads, events, users) and seed defaults
 async function initDb() {
   if (pool) {
     try {
@@ -72,8 +96,18 @@ async function initDb() {
           rappel_statut VARCHAR(32),
           tentatives INTEGER DEFAULT 0
         );
+        ALTER TABLE leads ADD COLUMN IF NOT EXISTS service VARCHAR(255);
+        ALTER TABLE leads ADD COLUMN IF NOT EXISTS amount VARCHAR(64);
+        ALTER TABLE leads ADD COLUMN IF NOT EXISTS fbp VARCHAR(255);
+        ALTER TABLE leads ADD COLUMN IF NOT EXISTS fbc VARCHAR(255);
+        ALTER TABLE leads ADD COLUMN IF NOT EXISTS page TEXT;
+        ALTER TABLE leads ADD COLUMN IF NOT EXISTS date_rappel VARCHAR(64);
+        ALTER TABLE leads ADD COLUMN IF NOT EXISTS type_rappel VARCHAR(32);
+        ALTER TABLE leads ADD COLUMN IF NOT EXISTS rappel_statut VARCHAR(32);
+        ALTER TABLE leads ADD COLUMN IF NOT EXISTS tentatives INTEGER DEFAULT 0;
         CREATE INDEX IF NOT EXISTS idx_leads_phone ON leads(phone);
         CREATE INDEX IF NOT EXISTS idx_leads_created_at ON leads(created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_leads_status ON leads(status);
 
         CREATE TABLE IF NOT EXISTS events (
           id VARCHAR(128) PRIMARY KEY,
@@ -88,10 +122,55 @@ async function initDb() {
         );
         CREATE INDEX IF NOT EXISTS idx_events_lead_id ON events(lead_id);
         CREATE INDEX IF NOT EXISTS idx_events_created_at ON events(created_at DESC);
-      `);
-      console.log('[DB] PostgreSQL tables "leads" and "events" verified/created successfully.');
 
-      // Auto-inject leads from Google Sheets if database is currently empty
+        CREATE TABLE IF NOT EXISTS users (
+          id SERIAL PRIMARY KEY,
+          username VARCHAR(64) UNIQUE NOT NULL,
+          pin VARCHAR(128) NOT NULL,
+          full_name VARCHAR(128) NOT NULL,
+          role VARCHAR(32) DEFAULT 'admin',
+          active BOOLEAN DEFAULT TRUE,
+          created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+        );
+      `);
+
+      // Seed default admin user if users table is empty
+      await pool.query(
+        `INSERT INTO users (username, pin, full_name, role, active)
+         VALUES ('admin', $1, 'Admin', 'admin', TRUE)
+         ON CONFLICT (username) DO NOTHING`,
+        [getDefaultPin()]
+      );
+
+      // Ensure every existing lead has a baseline 'creation' event
+      await pool.query(`
+        INSERT INTO events (id, lead_id, type, ancien_statut, nouveau_statut, note, date_rappel, auteur, created_at)
+        SELECT
+          'ev-init-' || l.id,
+          l.id,
+          'creation',
+          '',
+          COALESCE(l.status, 'Nouveau'),
+          COALESCE(l.notes, ''),
+          '',
+          CASE
+            WHEN l.source IN ('google_sheet', 'google_sheet_import') THEN 'Google Sheets'
+            WHEN l.source IN ('direct', 'Dashboard') THEN 'Admin'
+            ELSE 'Landing page'
+          END,
+          COALESCE(l.created_at, CURRENT_TIMESTAMP)
+        FROM leads l
+        WHERE NOT EXISTS (
+          SELECT 1 FROM events e WHERE e.lead_id = l.id AND e.type = 'creation'
+        )
+        ON CONFLICT (id) DO NOTHING
+      `);
+
+      dbConnected = true;
+      dbInitError = null;
+      console.log('[DB] PostgreSQL tables "leads", "events", and "users" verified/created successfully.');
+
+      // Auto-inject leads from Google Sheets non-blockingly if database is currently empty
       const countRes = await pool.query('SELECT COUNT(*) FROM leads');
       const count = parseInt(countRes.rows[0].count, 10);
       const sheetUrl = process.env.SHEET_URL || process.env.GOOGLE_SHEET_URL;
@@ -100,10 +179,11 @@ async function initDb() {
         syncSheetLeads(sheetUrl).catch(e => console.warn('[DB] Auto-sync sheet error:', e.message));
       }
     } catch (err) {
+      dbConnected = false;
+      dbInitError = err.message;
       console.error('[DB] PostgreSQL init error:', err.message);
     }
   } else {
-    // Ensure fallback files exist
     if (!fs.existsSync(dataDir)) {
       fs.mkdirSync(dataDir, { recursive: true });
     }
@@ -113,98 +193,191 @@ async function initDb() {
     if (!fs.existsSync(fallbackEventsFile)) {
       fs.writeFileSync(fallbackEventsFile, JSON.stringify([], null, 2), 'utf-8');
     }
-    console.log('[DB] Local fallback JSON database initialized at data/leads.json and data/events.json');
+    if (!fs.existsSync(fallbackUsersFile)) {
+      fs.writeFileSync(
+        fallbackUsersFile,
+        JSON.stringify([{ id: 1, username: 'admin', pin: getDefaultPin(), full_name: 'Admin', role: 'admin', active: true }], null, 2),
+        'utf-8'
+      );
+    }
+    console.log('[DB] Local fallback JSON database initialized at data/leads.json, data/events.json, and data/users.json');
   }
 }
-initDb();
 
-// Core logic: Sync & Inject leads from Google Sheet into Railway Database (no duplicates)
+const dbReadyPromise = initDb();
+
+// Ensure DB migration settles before serving any /api request
+app.use('/api', async (req, res, next) => {
+  await dbReadyPromise;
+  next();
+});
+
+// Core logic: Sync & Inject leads from Google Sheet into Database (deduplicating by phone)
 async function syncSheetLeads(sheetUrl) {
   if (!sheetUrl) return { ok: false, error: 'SHEET_URL is required' };
   const fetchUrl = sheetUrl + (sheetUrl.includes('?') ? '&' : '?') + 'action=get_leads&t=' + Date.now();
-  const response = await fetch(fetchUrl);
+  const response = await fetch(fetchUrl, {
+    method: 'GET',
+    redirect: 'follow',
+    signal: AbortSignal.timeout(15000)
+  });
+  if (!response.ok) {
+    throw new Error(`Google Sheets returned HTTP ${response.status}`);
+  }
   const json = await response.json();
   if (!json || !json.ok || !Array.isArray(json.leads)) {
     throw new Error('Invalid response from Google Sheets');
   }
 
-  const sheetLeads = json.leads;
+  // Process oldest -> newest if get_leads returned newest -> oldest
+  const sheetLeads = [...json.leads].reverse();
   let inserted = 0;
   let updated = 0;
   let skipped = 0;
+  const seenKeysInBatch = new Set();
 
   for (const item of sheetLeads) {
-    const fullName = (item.full_name || '').trim();
-    const phone = (item.phone || '').trim();
-    if (!fullName || !phone) {
+    const fullName = String(item.full_name || '').trim();
+    const phone = normalizePhone(item.phone || '');
+    const pKey = phoneKey(phone);
+    if (!fullName || !phone || !pKey) {
       skipped++;
       continue;
     }
+    if (seenKeysInBatch.has(pKey)) {
+      skipped++;
+      continue;
+    }
+    seenKeysInBatch.add(pKey);
 
-    const normPhone = normalizePhone(phone);
-    const leadId = (item.id && !item.id.startsWith('lead-row-')) ? item.id : ('lead_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8));
-    const createdAt = item.date ? new Date(item.date).toISOString() : new Date().toISOString();
+    const rawId = item.id ? String(item.id).trim() : '';
+    const leadId = (rawId && !rawId.startsWith('lead-row-'))
+      ? rawId
+      : ('lead-sh-' + pKey.slice(-9) + '-' + crypto.randomBytes(2).toString('hex'));
+
+    let createdAt = new Date().toISOString();
+    if (item.date) {
+      const parsedDate = new Date(item.date);
+      if (!isNaN(parsedDate.getTime())) createdAt = parsedDate.toISOString();
+    }
+
+    const rowStatus = String(item.status || 'Nouveau').trim() || 'Nouveau';
+    const rowNotes = String(item.notes || '').trim();
+    const rowSource = String(item.source || 'google_sheet_import').trim() || 'google_sheet_import';
 
     if (pool) {
       const check = await pool.query(
-        "SELECT id, status, notes FROM leads WHERE REGEXP_REPLACE(phone, '[^0-9]', '', 'g') = REGEXP_REPLACE($1, '[^0-9]', '', 'g') LIMIT 1",
-        [normPhone]
+        `SELECT id, status, notes, company_name, activity, email FROM leads WHERE ${PG_PHONE_EXPR} = $1 LIMIT 1`,
+        [pKey]
       );
       if (check.rows.length > 0) {
         const existing = check.rows[0];
         let needUpdate = false;
         let newStatus = existing.status;
         let newNotes = existing.notes || '';
+        let newCompany = existing.company_name || '';
+        let newActivity = existing.activity || '';
+        let newEmail = existing.email || '';
 
-        if (item.status && item.status !== 'Nouveau' && existing.status === 'Nouveau') {
-          newStatus = item.status;
+        if (rowStatus !== 'Nouveau' && existing.status === 'Nouveau') {
+          newStatus = rowStatus;
           needUpdate = true;
         }
-        if (item.notes && !newNotes.includes(item.notes)) {
-          newNotes = (newNotes ? newNotes + ' | ' : '') + item.notes;
+        if (rowNotes && !newNotes.includes(rowNotes)) {
+          newNotes = (newNotes ? newNotes + ' | ' : '') + rowNotes;
           needUpdate = true;
         }
+        if (!newCompany && item.company_name) {
+          newCompany = String(item.company_name).trim();
+          needUpdate = true;
+        }
+        if (!newActivity && item.activity) {
+          newActivity = String(item.activity).trim();
+          needUpdate = true;
+        }
+        if (!newEmail && item.email) {
+          newEmail = String(item.email).trim();
+          needUpdate = true;
+        }
+
         if (needUpdate) {
-          await pool.query('UPDATE leads SET status = $1, notes = $2 WHERE id = $3', [newStatus, newNotes, existing.id]);
+          await pool.query(
+            'UPDATE leads SET status = $1, notes = $2, company_name = $3, activity = $4, email = $5 WHERE id = $6',
+            [newStatus, newNotes, newCompany, newActivity, newEmail, existing.id]
+          );
           updated++;
         } else {
           skipped++;
         }
       } else {
         await pool.query(
-          `INSERT INTO leads (id, created_at, full_name, company_name, activity, phone, email, wilaya, lang, source, page, status, notes)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+          `INSERT INTO leads (id, created_at, full_name, company_name, activity, phone, email, wilaya, lang, source, page, status, notes, tentatives)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
           [
-            leadId, createdAt, fullName, item.company_name || '', item.activity || '',
-            phone, item.email || '', item.wilaya || 'Alger', item.lang || 'ar',
-            item.source || 'google_sheet_import', item.page || '', item.status || 'Nouveau', item.notes || ''
+            leadId,
+            createdAt,
+            fullName,
+            String(item.company_name || '').trim(),
+            String(item.activity || '').trim(),
+            phone,
+            String(item.email || '').trim(),
+            String(item.wilaya || 'Alger').trim() || 'Alger',
+            String(item.lang || 'ar').trim() || 'ar',
+            rowSource,
+            String(item.page || '').trim(),
+            rowStatus,
+            rowNotes,
+            rowStatus.toLowerCase().includes('pas de r') ? 1 : 0
           ]
+        );
+        await pool.query(
+          `INSERT INTO events (id, lead_id, type, ancien_statut, nouveau_statut, note, date_rappel, auteur, created_at)
+           VALUES ($1, $2, 'creation', '', $3, $4, '', 'Google Sheets', $5)
+           ON CONFLICT (id) DO NOTHING`,
+          ['ev-init-' + leadId, leadId, rowStatus, rowNotes || 'Importé depuis Google Sheets', createdAt]
         );
         inserted++;
       }
     } else {
       const fallbackLeads = readFallbackLeads();
-      const existingIdx = fallbackLeads.findIndex(l => normalizePhone(l.phone) === normPhone);
-      if (existingIdx !== -1) {
+      const existing = fallbackLeads.find(l => phoneKey(l.phone) === pKey);
+      if (existing) {
         skipped++;
       } else {
         fallbackLeads.push({
           id: leadId,
           created_at: createdAt,
           full_name: fullName,
-          company_name: item.company_name || '',
-          activity: item.activity || '',
-          phone: phone,
-          email: item.email || '',
-          wilaya: item.wilaya || 'Alger',
-          lang: item.lang || 'ar',
-          source: item.source || 'google_sheet_import',
-          page: item.page || '',
-          status: item.status || 'Nouveau',
-          notes: item.notes || ''
+          company_name: String(item.company_name || '').trim(),
+          activity: String(item.activity || '').trim(),
+          phone,
+          email: String(item.email || '').trim(),
+          wilaya: String(item.wilaya || 'Alger').trim() || 'Alger',
+          lang: String(item.lang || 'ar').trim() || 'ar',
+          source: rowSource,
+          page: String(item.page || '').trim(),
+          status: rowStatus,
+          notes: rowNotes,
+          tentatives: rowStatus.toLowerCase().includes('pas de r') ? 1 : 0
         });
         inserted++;
         writeFallbackLeads(fallbackLeads);
+
+        const fallbackEvents = readFallbackEvents();
+        if (!fallbackEvents.some(e => e.lead_id === leadId && e.type === 'creation')) {
+          fallbackEvents.push({
+            id: 'ev-init-' + leadId,
+            lead_id: leadId,
+            type: 'creation',
+            ancien_statut: '',
+            nouveau_statut: rowStatus,
+            note: rowNotes || 'Importé depuis Google Sheets',
+            date_rappel: '',
+            auteur: 'Google Sheets',
+            created_at: createdAt
+          });
+          writeFallbackEvents(fallbackEvents);
+        }
       }
     }
   }
@@ -213,25 +386,17 @@ async function syncSheetLeads(sheetUrl) {
   return { ok: true, total: sheetLeads.length, inserted, updated, skipped };
 }
 
-// Helper: Normalize phone for deduplication
-function normalizePhone(p) {
-  if (!p) return '';
-  return String(p).replace(/[\s.\-()]/g, '');
-}
-
-// Helper: Read leads from fallback JSON
+// Helper: Read/Write JSON fallbacks (used only if DATABASE_URL is absent)
 function readFallbackLeads() {
   try {
     if (!fs.existsSync(fallbackDbFile)) return [];
-    const raw = fs.readFileSync(fallbackDbFile, 'utf-8');
-    return JSON.parse(raw || '[]');
+    return JSON.parse(fs.readFileSync(fallbackDbFile, 'utf-8') || '[]');
   } catch (e) {
     console.error('[Fallback DB] Read error:', e.message);
     return [];
   }
 }
 
-// Helper: Write leads to fallback JSON
 function writeFallbackLeads(leads) {
   try {
     fs.writeFileSync(fallbackDbFile, JSON.stringify(leads, null, 2), 'utf-8');
@@ -240,19 +405,16 @@ function writeFallbackLeads(leads) {
   }
 }
 
-// Helper: Read events from fallback JSON
 function readFallbackEvents() {
   try {
     if (!fs.existsSync(fallbackEventsFile)) return [];
-    const raw = fs.readFileSync(fallbackEventsFile, 'utf-8');
-    return JSON.parse(raw || '[]');
+    return JSON.parse(fs.readFileSync(fallbackEventsFile, 'utf-8') || '[]');
   } catch (e) {
     console.error('[Fallback Events] Read error:', e.message);
     return [];
   }
 }
 
-// Helper: Write events to fallback JSON
 function writeFallbackEvents(events) {
   try {
     fs.writeFileSync(fallbackEventsFile, JSON.stringify(events, null, 2), 'utf-8');
@@ -261,13 +423,29 @@ function writeFallbackEvents(events) {
   }
 }
 
-// Helper: Forward lead to Google Sheets if configured
-async function forwardToGoogleSheet(lead) {
+function readFallbackUsers() {
+  try {
+    if (!fs.existsSync(fallbackUsersFile)) return [];
+    return JSON.parse(fs.readFileSync(fallbackUsersFile, 'utf-8') || '[]');
+  } catch (e) {
+    return [];
+  }
+}
+
+function writeFallbackUsers(users) {
+  try {
+    fs.writeFileSync(fallbackUsersFile, JSON.stringify(users, null, 2), 'utf-8');
+  } catch (e) {}
+}
+
+// Helper: Forward lead asynchronously to Google Sheets using fetch (follows 302 redirects + 10s timeout)
+async function forwardToGoogleSheet(lead, extraAction) {
   const sheetUrl = process.env.SHEET_URL || process.env.GOOGLE_SHEET_URL;
-  if (!sheetUrl) return;
+  if (!sheetUrl) return { ok: false, skipped: true };
 
   try {
-    const postData = new URLSearchParams({
+    const hasServerCapi = Boolean(process.env.FB_ACCESS_TOKEN || process.env.META_ACCESS_TOKEN);
+    const params = {
       full_name: lead.full_name || '',
       company_name: lead.company_name || '',
       activity: lead.activity || '',
@@ -279,26 +457,30 @@ async function forwardToGoogleSheet(lead) {
       page: lead.page || '',
       status: lead.status || 'Nouveau',
       notes: lead.notes || '',
-      event_id: lead.id || '',
+      service: lead.service || '',
+      amount: lead.amount || '',
+      event_id: lead.event_id || lead.id || '',
       fbp: lead.fbp || '',
       fbc: lead.fbc || ''
-    }).toString();
+    };
+    if (extraAction) params.action = extraAction;
+    if (hasServerCapi) params.skip_capi = '1';
 
-    const client = sheetUrl.startsWith('https') ? https : http;
-    const req = client.request(sheetUrl, {
+    const res = await fetch(sheetUrl, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-        'Content-Length': Buffer.byteLength(postData)
-      }
+      redirect: 'follow',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams(params).toString(),
+      signal: AbortSignal.timeout(10000)
     });
-    req.on('error', (err) => {
-      console.warn('[Sheet Backup] Forward error:', err.message);
-    });
-    req.write(postData);
-    req.end();
+    if (!res.ok) {
+      console.warn(`[Sheet Backup] HTTP ${res.status} while forwarding lead ${lead.id}`);
+      return { ok: false, status: res.status };
+    }
+    return { ok: true };
   } catch (e) {
-    console.warn('[Sheet Backup] Exception:', e.message);
+    console.warn('[Sheet Backup] Non-blocking forward failed:', e.message);
+    return { ok: false, error: e.message };
   }
 }
 
@@ -306,7 +488,7 @@ async function forwardToGoogleSheet(lead) {
 async function dispatchMetaCapi(lead) {
   const pixelId = process.env.FB_PIXEL_ID || process.env.META_PIXEL_ID || '1446779740729835';
   const token = process.env.FB_ACCESS_TOKEN || process.env.META_ACCESS_TOKEN;
-  if (!token || !pixelId) return;
+  if (!token || !pixelId) return { ok: false, skipped: true };
 
   try {
     const nowSec = Math.floor(Date.now() / 1000);
@@ -314,23 +496,21 @@ async function dispatchMetaCapi(lead) {
       ? lead.id
       : (String(lead.event_id || '').startsWith('lead_IDR-')
           ? String(lead.event_id).replace('lead_', '')
-          : (String(lead.id || '').replace(/^lead_/, '')));
+          : String(lead.id || '').replace(/^lead_/, ''));
     const eventId = String(lead.event_id || '').startsWith('lead_') ? lead.event_id : ('lead_' + cleanId);
 
-    // Normalize phone to 213XXXXXXXXX and SHA-256 hash
-    let normPhone = String(lead.phone || '').replace(/\D/g, '');
-    if (normPhone.startsWith('00213')) normPhone = normPhone.substring(5);
-    else if (normPhone.startsWith('213')) normPhone = normPhone.substring(3);
-    normPhone = normPhone.replace(/^0+/, '');
-    if (normPhone) normPhone = '213' + normPhone;
+    const digits = phoneKey(lead.phone || '');
+    const normPhone = digits ? ('213' + digits) : '';
 
     const hashedPhone = normPhone ? crypto.createHash('sha256').update(normPhone).digest('hex') : undefined;
-    const hashedEmail = (lead.email && lead.email.trim()) ? crypto.createHash('sha256').update(lead.email.trim().toLowerCase()).digest('hex') : undefined;
+    const hashedEmail = (lead.email && lead.email.trim())
+      ? crypto.createHash('sha256').update(lead.email.trim().toLowerCase()).digest('hex')
+      : undefined;
 
     const userData = {};
     if (hashedPhone) userData.ph = [hashedPhone];
     if (hashedEmail) userData.em = [hashedEmail];
-    if (lead.ip) userData.client_ip_address = lead.ip;
+    if (lead.ip) userData.client_ip_address = String(lead.ip).split(',')[0].trim();
     if (lead.userAgent || lead.user_agent) userData.client_user_agent = lead.userAgent || lead.user_agent;
     if (lead.fbp) userData.fbp = lead.fbp;
     if (lead.fbc) userData.fbc = lead.fbc;
@@ -375,21 +555,24 @@ async function dispatchMetaCapi(lead) {
       capiPayload.test_event_code = String(testEventCode).trim();
     }
 
-    const postData = JSON.stringify(capiPayload);
-    const req = https.request(`https://graph.facebook.com/v21.0/${pixelId}/events?access_token=${encodeURIComponent(token)}`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Content-Length': Buffer.byteLength(postData)
+    const res = await fetch(
+      `https://graph.facebook.com/v21.0/${encodeURIComponent(pixelId)}/events?access_token=${encodeURIComponent(token)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(capiPayload),
+        signal: AbortSignal.timeout(8000)
       }
-    });
-    req.on('error', (err) => {
-      console.warn('[Meta CAPI] Dispatch error:', err.message);
-    });
-    req.write(postData);
-    req.end();
+    );
+    if (!res.ok) {
+      const txt = await res.text().catch(() => '');
+      console.warn(`[Meta CAPI] HTTP ${res.status}:`, txt.slice(0, 200));
+      return { ok: false, status: res.status };
+    }
+    return { ok: true };
   } catch (e) {
     console.warn('[Meta CAPI] Exception:', e.message);
+    return { ok: false, error: e.message };
   }
 }
 
@@ -397,12 +580,31 @@ async function dispatchMetaCapi(lead) {
    API ENDPOINTS
    ========================================================================== */
 
-// Health check
-app.get('/api/health', (req, res) => {
+// Health check with PostgreSQL table verification
+app.get('/api/health', async (req, res) => {
+  let tables = [];
+  if (pool) {
+    try {
+      const tRes = await pool.query(
+        "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' ORDER BY table_name"
+      );
+      tables = tRes.rows.map(r => r.table_name);
+      dbConnected = true;
+      dbInitError = null;
+    } catch (err) {
+      dbConnected = false;
+      dbInitError = err.message;
+    }
+  }
   res.json({
     status: 'ok',
     database: dbType,
     hasPool: Boolean(pool),
+    dbConnected,
+    dbInitError,
+    tables,
+    sheetConfigured: Boolean(process.env.SHEET_URL || process.env.GOOGLE_SHEET_URL),
+    capiConfigured: Boolean(process.env.FB_ACCESS_TOKEN || process.env.META_ACCESS_TOKEN),
     uptime: Math.round(process.uptime()),
     timestamp: new Date().toISOString()
   });
@@ -411,14 +613,88 @@ app.get('/api/health', (req, res) => {
 // Runtime public config for frontend
 app.get('/api/config', (req, res) => {
   res.json({
-    pixelId: process.env.FB_PIXEL_ID || '1446779740729835',
+    pixelId: process.env.FB_PIXEL_ID || process.env.META_PIXEL_ID || '1446779740729835',
     whatsapp: process.env.WHATSAPP || '213770345869',
     phone: process.env.PHONE || '+213773345816',
-    sheetUrl: process.env.SHEET_URL || ''
+    sheetUrl: process.env.SHEET_URL || process.env.GOOGLE_SHEET_URL || '',
+    databaseMode: dbType,
+    dbConnected
   });
 });
 
-// CREATE LEAD (POST /api/leads)
+// AUTH: Login via PostgreSQL users table (POST /api/auth/login)
+app.post('/api/auth/login', async (req, res) => {
+  try {
+    const pin = String(req.body?.pin || '').trim();
+    const username = req.body?.username ? String(req.body.username).trim() : '';
+    if (!pin) {
+      return res.status(400).json({ ok: false, error: 'PIN is required.' });
+    }
+
+    if (pool) {
+      let query = 'SELECT id, username, full_name, role FROM users WHERE active = TRUE AND pin = $1';
+      const params = [pin];
+      if (username) {
+        query += ' AND username = $2';
+        params.push(username);
+      }
+      query += ' LIMIT 1';
+      const result = await pool.query(query, params);
+      if (result.rows.length > 0) {
+        return res.json({ ok: true, user: result.rows[0] });
+      }
+      // Check env ADMIN_PIN override if explicitly provided
+      if (process.env.ADMIN_PIN && pin === process.env.ADMIN_PIN.trim()) {
+        return res.json({ ok: true, user: { id: 1, username: 'admin', full_name: 'Admin', role: 'admin' } });
+      }
+      return res.status(401).json({ ok: false, error: 'PIN incorrect' });
+    } else {
+      const users = readFallbackUsers();
+      const user = users.find(u => u.active !== false && u.pin === pin && (!username || u.username === username));
+      if (user || (process.env.ADMIN_PIN && pin === process.env.ADMIN_PIN.trim())) {
+        return res.json({
+          ok: true,
+          user: user ? { id: user.id, username: user.username, full_name: user.full_name, role: user.role } : { id: 1, username: 'admin', full_name: 'Admin', role: 'admin' }
+        });
+      }
+      return res.status(401).json({ ok: false, error: 'PIN incorrect' });
+    }
+  } catch (err) {
+    console.error('[API Auth] Error:', err);
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+// AUTH: Update admin PIN in PostgreSQL users table (POST /api/auth/update-pin)
+app.post('/api/auth/update-pin', async (req, res) => {
+  try {
+    const newPin = String(req.body?.pin || '').trim();
+    const username = String(req.body?.username || 'admin').trim();
+    if (!newPin || newPin.length < 4) {
+      return res.status(400).json({ ok: false, error: 'PIN must be at least 4 characters.' });
+    }
+    if (pool) {
+      await pool.query(
+        `INSERT INTO users (username, pin, full_name, role, active)
+         VALUES ($1, $2, 'Admin', 'admin', TRUE)
+         ON CONFLICT (username) DO UPDATE SET pin = EXCLUDED.pin`,
+        [username, newPin]
+      );
+    } else {
+      const users = readFallbackUsers();
+      const idx = users.findIndex(u => u.username === username);
+      if (idx !== -1) users[idx].pin = newPin;
+      else users.push({ id: Date.now(), username, pin: newPin, full_name: 'Admin', role: 'admin', active: true });
+      writeFallbackUsers(users);
+    }
+    return res.json({ ok: true });
+  } catch (err) {
+    console.error('[API Auth] Update PIN error:', err);
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+// CREATE LEAD (POST /api/leads) — PostgreSQL FIRST, then async Google Sheets + Meta CAPI
 app.post(['/api/leads', '/api/orders', '/api/submit'], async (req, res) => {
   try {
     const body = req.body || {};
@@ -428,90 +704,174 @@ app.post(['/api/leads', '/api/orders', '/api/submit'], async (req, res) => {
       return res.json({ ok: true, ignored: true });
     }
 
-    const fullName = (body.full_name || body.name || '').trim();
-    const phone = (body.phone || '').trim();
+    const fullName = String(body.full_name || body.name || '').trim();
+    const phone = normalizePhone(body.phone || '');
+    const pKey = phoneKey(phone);
 
-    if (!fullName || !phone) {
-      return res.status(400).json({ ok: false, error: 'Full name and phone are required.' });
+    if (!fullName || !phone || !pKey) {
+      return res.status(400).json({ ok: false, error: 'Full name and valid phone are required.' });
     }
 
-    const eventId = body.id || body.event_id || ('lead_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8));
-    const normPhone = normalizePhone(phone);
-    const clientIp = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
-    const userAgent = req.headers['user-agent'];
+    const leadId = String(body.id || '').trim() || ('IDR-' + Math.floor(100000 + Math.random() * 900000));
+    const eventId = String(body.event_id || '').trim() || (leadId.startsWith('lead_') ? leadId : ('lead_' + leadId));
+    const clientIp = req.headers['x-forwarded-for'] || req.socket.remoteAddress || '';
+    const userAgent = body.userAgent || body.user_agent || req.headers['user-agent'] || '';
+    const sourceVal = String(body.source || 'landing').trim();
+    const createdBy = String(body.auteur || (sourceVal === 'direct' || sourceVal === 'Dashboard' ? 'Admin' : 'Landing page')).trim();
+    const initialStatus = String(body.status || 'Nouveau').trim();
+    const tentativesVal = Number.isFinite(Number(body.tentatives)) ? parseInt(body.tentatives, 10) : (initialStatus === 'Pas de réponse' ? 1 : 0);
 
     const newLead = {
-      id: eventId,
-      event_id: body.event_id || (String(eventId).startsWith('lead_') ? eventId : ('lead_' + eventId)),
-      created_at: new Date().toISOString(),
+      id: leadId,
+      event_id: eventId,
+      created_at: body.created_at || body.date || new Date().toISOString(),
       full_name: fullName,
-      company_name: (body.company_name || '').trim(),
-      activity: (body.activity || '').trim(),
-      phone: phone,
-      email: (body.email || '').trim(),
-      wilaya: (body.wilaya || 'Alger').trim(),
-      lang: (body.lang || 'ar').trim(),
-      source: (body.source || 'landing').trim(),
-      page: (body.page || '').trim(),
-      status: (body.status || 'Nouveau').trim(),
-      notes: (body.notes || '').trim(),
-      service: (body.service || '').trim(),
-      amount: (body.amount || '').trim(),
-      fbp: (body.fbp || '').trim(),
-      fbc: (body.fbc || '').trim(),
+      company_name: String(body.company_name || body.company || '').trim(),
+      activity: String(body.activity || '').trim(),
+      phone,
+      email: String(body.email || '').trim(),
+      wilaya: String(body.wilaya || 'Alger').trim() || 'Alger',
+      lang: String(body.lang || 'ar').trim() || 'ar',
+      source: sourceVal,
+      page: String(body.page || '').trim(),
+      status: initialStatus,
+      notes: String(body.notes || '').trim(),
+      service: String(body.service || '').trim(),
+      amount: String(body.amount || '').trim(),
+      fbp: String(body.fbp || '').trim(),
+      fbc: String(body.fbc || '').trim(),
+      date_rappel: body.date_rappel || null,
+      type_rappel: body.type_rappel || null,
+      rappel_statut: body.rappel_statut || '',
+      tentatives: tentativesVal,
       test_event_code: body.test_event_code || req.query.test_event_code || '',
       ip: clientIp,
-      userAgent: userAgent
+      userAgent
     };
 
     let isDuplicate = false;
+    let savedRow = { ...newLead };
+    let savedLeadId = newLead.id;
 
-    // 1) PostgreSQL insertion / update
+    // 1) Save FIRST into PostgreSQL (or fallback JSON)
     if (pool) {
-      // Check existing by normalized phone (stripping non-digits)
       const existCheck = await pool.query(
-        "SELECT id, notes FROM leads WHERE REGEXP_REPLACE(phone, '[^0-9]', '', 'g') = REGEXP_REPLACE($1, '[^0-9]', '', 'g') LIMIT 1",
-        [normPhone]
+        `SELECT * FROM leads WHERE ${PG_PHONE_EXPR} = $1 LIMIT 1`,
+        [pKey]
       );
       if (existCheck.rows.length > 0) {
         isDuplicate = true;
         const existing = existCheck.rows[0];
-        const updatedNotes = (existing.notes ? existing.notes + ' | ' : '') + `إعادة إرسال طلب: ${new Date().toLocaleDateString('ar-DZ')}`;
-        await pool.query('UPDATE leads SET notes = $1, created_at = CURRENT_TIMESTAMP WHERE id = $2', [updatedNotes, existing.id]);
-      } else {
+        savedLeadId = existing.id;
+        const dupTag = `إعادة إرسال طلب: ${new Date().toLocaleDateString('fr-DZ')}`;
+        const mergedNotes = (existing.notes ? existing.notes + ' | ' : '') + (newLead.notes || dupTag);
+        const updRes = await pool.query(
+          'UPDATE leads SET notes = $1 WHERE id = $2 RETURNING *',
+          [mergedNotes, existing.id]
+        );
+        savedRow = updRes.rows[0] || existing;
+
         await pool.query(
-          `INSERT INTO leads (id, full_name, company_name, activity, phone, email, wilaya, lang, source, page, status, notes, service, amount, fbp, fbc)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
+          `INSERT INTO events (id, lead_id, type, ancien_statut, nouveau_statut, note, date_rappel, auteur, created_at)
+           VALUES ($1, $2, 'note', '', '', $3, '', $4, CURRENT_TIMESTAMP)`,
+          ['ev-dup-' + Date.now() + '-' + crypto.randomBytes(3).toString('hex'), existing.id, newLead.notes || dupTag, createdBy]
+        );
+      } else {
+        const insRes = await pool.query(
+          `INSERT INTO leads (
+             id, created_at, full_name, company_name, activity, phone, email, wilaya, lang,
+             source, page, status, notes, service, amount, fbp, fbc,
+             date_rappel, type_rappel, rappel_statut, tentatives
+           )
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
+           RETURNING *`,
           [
-            newLead.id, newLead.full_name, newLead.company_name, newLead.activity,
-            newLead.phone, newLead.email, newLead.wilaya, newLead.lang,
-            newLead.source, newLead.page, newLead.status, newLead.notes,
-            newLead.service, newLead.amount, newLead.fbp, newLead.fbc
+            newLead.id, newLead.created_at, newLead.full_name, newLead.company_name, newLead.activity,
+            newLead.phone, newLead.email, newLead.wilaya, newLead.lang, newLead.source,
+            newLead.page, newLead.status, newLead.notes, newLead.service, newLead.amount,
+            newLead.fbp, newLead.fbc, newLead.date_rappel, newLead.type_rappel,
+            newLead.rappel_statut, newLead.tentatives
+          ]
+        );
+        savedRow = insRes.rows[0] || newLead;
+
+        await pool.query(
+          `INSERT INTO events (id, lead_id, type, ancien_statut, nouveau_statut, note, date_rappel, auteur, created_at)
+           VALUES ($1, $2, 'creation', '', $3, $4, '', $5, $6)
+           ON CONFLICT (id) DO NOTHING`,
+          [
+            'ev-init-' + newLead.id,
+            newLead.id,
+            newLead.status,
+            sourceVal === 'direct' ? 'Création manuelle' : (newLead.notes || ''),
+            createdBy,
+            newLead.created_at
           ]
         );
       }
     } else {
-      // Fallback JSON handling
       const fallbackLeads = readFallbackLeads();
-      const existingIdx = fallbackLeads.findIndex(l => normalizePhone(l.phone) === normPhone);
+      const existingIdx = fallbackLeads.findIndex(l => phoneKey(l.phone) === pKey);
+      const fallbackEvents = readFallbackEvents();
+
       if (existingIdx !== -1) {
         isDuplicate = true;
-        fallbackLeads[existingIdx].notes = (fallbackLeads[existingIdx].notes ? fallbackLeads[existingIdx].notes + ' | ' : '') + `إعادة طلب: ${new Date().toLocaleDateString('ar-DZ')}`;
-        fallbackLeads[existingIdx].created_at = new Date().toISOString();
+        const existing = fallbackLeads[existingIdx];
+        savedLeadId = existing.id;
+        const dupTag = `إعادة إرسال طلب: ${new Date().toLocaleDateString('fr-DZ')}`;
+        existing.notes = (existing.notes ? existing.notes + ' | ' : '') + (newLead.notes || dupTag);
+        writeFallbackLeads(fallbackLeads);
+        savedRow = existing;
+        fallbackEvents.unshift({
+          id: 'ev-dup-' + Date.now() + '-' + crypto.randomBytes(3).toString('hex'),
+          lead_id: existing.id,
+          type: 'note',
+          ancien_statut: '',
+          nouveau_statut: '',
+          note: newLead.notes || dupTag,
+          date_rappel: '',
+          auteur: createdBy,
+          created_at: new Date().toISOString()
+        });
+        writeFallbackEvents(fallbackEvents);
       } else {
         fallbackLeads.unshift(newLead);
+        writeFallbackLeads(fallbackLeads);
+        fallbackEvents.unshift({
+          id: 'ev-init-' + newLead.id,
+          lead_id: newLead.id,
+          type: 'creation',
+          ancien_statut: '',
+          nouveau_statut: newLead.status,
+          note: sourceVal === 'direct' ? 'Création manuelle' : (newLead.notes || ''),
+          date_rappel: '',
+          auteur: createdBy,
+          created_at: newLead.created_at
+        });
+        writeFallbackEvents(fallbackEvents);
       }
-      writeFallbackLeads(fallbackLeads);
     }
 
-    // 2) Asynchronous Sheet Backup & Meta CAPI
-    forwardToGoogleSheet(newLead);
-    dispatchMetaCapi(newLead);
+    // 2) Asynchronous, non-blocking Sheet Backup & Meta CAPI (never delays or fails PostgreSQL save)
+    const isManualSource = ['direct', 'Dashboard', 'phone', 'walkin', 'referral'].includes(sourceVal) || Boolean(body.manual);
+    if (!body.skip_sheet_forward) {
+      void forwardToGoogleSheet(
+        { ...newLead, id: savedLeadId },
+        isManualSource ? 'add_lead' : undefined
+      ).catch(err => console.warn('[Sheet Backup] Unhandled async error:', err.message));
+    }
+    if (!body.skip_capi && !isManualSource) {
+      void dispatchMetaCapi({ ...newLead, id: savedLeadId }).catch(err =>
+        console.warn('[Meta CAPI] Unhandled async error:', err.message)
+      );
+    }
 
     return res.json({
       ok: true,
-      id: eventId,
+      id: savedLeadId,
+      event_id: newLead.event_id,
       duplicate: isDuplicate,
+      data: savedRow,
       message: isDuplicate ? 'Lead already exists, updated record' : 'Lead created successfully'
     });
   } catch (err) {
@@ -524,11 +884,11 @@ app.post(['/api/leads', '/api/orders', '/api/submit'], async (req, res) => {
 app.get('/api/leads', async (req, res) => {
   try {
     if (pool) {
-      const result = await pool.query('SELECT * FROM leads ORDER BY created_at DESC LIMIT 500');
-      return res.json({ ok: true, data: result.rows });
+      const result = await pool.query('SELECT * FROM leads ORDER BY created_at DESC LIMIT 5000');
+      return res.json({ ok: true, data: result.rows, database: dbType });
     } else {
-      const leads = readFallbackLeads();
-      return res.json({ ok: true, data: leads });
+      const leads = readFallbackLeads().sort((a, b) => new Date(b.created_at || b.date || 0) - new Date(a.created_at || a.date || 0));
+      return res.json({ ok: true, data: leads, database: dbType });
     }
   } catch (err) {
     console.error('[API Leads] Fetch error:', err);
@@ -536,50 +896,43 @@ app.get('/api/leads', async (req, res) => {
   }
 });
 
-// UPDATE LEAD STATUS/NOTES/REMINDERS (PATCH /api/leads/:id)
+// UPDATE LEAD STATUS/FIELDS/REMINDERS (PATCH /api/leads/:id)
 app.patch('/api/leads/:id', async (req, res) => {
   try {
     const { id } = req.params;
-    const { status, notes, date_rappel, type_rappel, rappel_statut, tentatives } = req.body || {};
+    const {
+      status, notes, date_rappel, type_rappel, rappel_statut, tentatives,
+      full_name, company_name, activity, wilaya, email, source
+    } = req.body || {};
 
     if (pool) {
       const updates = [];
       const values = [];
       let idx = 1;
 
-      if (status !== undefined) {
-        updates.push(`status = $${idx++}`);
-        values.push(status);
-      }
-      if (notes !== undefined) {
-        updates.push(`notes = $${idx++}`);
-        values.push(notes);
-      }
-      if (date_rappel !== undefined) {
-        updates.push(`date_rappel = $${idx++}`);
-        values.push(date_rappel);
-      }
-      if (type_rappel !== undefined) {
-        updates.push(`type_rappel = $${idx++}`);
-        values.push(type_rappel);
-      }
-      if (rappel_statut !== undefined) {
-        updates.push(`rappel_statut = $${idx++}`);
-        values.push(rappel_statut);
-      }
-      if (tentatives !== undefined) {
-        updates.push(`tentatives = $${idx++}`);
-        values.push(parseInt(tentatives, 10) || 0);
-      }
+      if (status !== undefined) { updates.push(`status = $${idx++}`); values.push(status); }
+      if (notes !== undefined) { updates.push(`notes = $${idx++}`); values.push(notes); }
+      if (date_rappel !== undefined) { updates.push(`date_rappel = $${idx++}`); values.push(date_rappel); }
+      if (type_rappel !== undefined) { updates.push(`type_rappel = $${idx++}`); values.push(type_rappel); }
+      if (rappel_statut !== undefined) { updates.push(`rappel_statut = $${idx++}`); values.push(rappel_statut); }
+      if (tentatives !== undefined) { updates.push(`tentatives = $${idx++}`); values.push(parseInt(tentatives, 10) || 0); }
+      if (full_name !== undefined) { updates.push(`full_name = $${idx++}`); values.push(full_name); }
+      if (company_name !== undefined) { updates.push(`company_name = $${idx++}`); values.push(company_name); }
+      if (activity !== undefined) { updates.push(`activity = $${idx++}`); values.push(activity); }
+      if (wilaya !== undefined) { updates.push(`wilaya = $${idx++}`); values.push(wilaya); }
+      if (email !== undefined) { updates.push(`email = $${idx++}`); values.push(email); }
+      if (source !== undefined) { updates.push(`source = $${idx++}`); values.push(source); }
 
+      let updatedRow = null;
       if (updates.length > 0) {
         values.push(id);
-        await pool.query(`UPDATE leads SET ${updates.join(', ')} WHERE id = $${idx}`, values);
+        const updRes = await pool.query(`UPDATE leads SET ${updates.join(', ')} WHERE id = $${idx} RETURNING *`, values);
+        updatedRow = updRes.rows[0] || null;
       }
-      return res.json({ ok: true, updated: true });
+      return res.json({ ok: true, updated: Boolean(updatedRow), data: updatedRow });
     } else {
       const leads = readFallbackLeads();
-      const item = leads.find(l => l.id === id);
+      const item = leads.find(l => String(l.id) === String(id));
       if (item) {
         if (status !== undefined) item.status = status;
         if (notes !== undefined) item.notes = notes;
@@ -587,9 +940,15 @@ app.patch('/api/leads/:id', async (req, res) => {
         if (type_rappel !== undefined) item.type_rappel = type_rappel;
         if (rappel_statut !== undefined) item.rappel_statut = rappel_statut;
         if (tentatives !== undefined) item.tentatives = parseInt(tentatives, 10) || 0;
+        if (full_name !== undefined) item.full_name = full_name;
+        if (company_name !== undefined) item.company_name = company_name;
+        if (activity !== undefined) item.activity = activity;
+        if (wilaya !== undefined) item.wilaya = wilaya;
+        if (email !== undefined) item.email = email;
+        if (source !== undefined) item.source = source;
         writeFallbackLeads(leads);
       }
-      return res.json({ ok: true, updated: Boolean(item) });
+      return res.json({ ok: true, updated: Boolean(item), data: item || null });
     }
   } catch (err) {
     console.error('[API Leads] Update error:', err);
@@ -608,13 +967,13 @@ app.get('/api/events', async (req, res) => {
         query += ' WHERE lead_id = $1';
         params.push(lead_id);
       }
-      query += ' ORDER BY created_at DESC LIMIT 1000';
+      query += ' ORDER BY created_at DESC LIMIT 10000';
       const result = await pool.query(query, params);
       return res.json({ ok: true, data: result.rows });
     } else {
       let events = readFallbackEvents();
       if (lead_id) {
-        events = events.filter(e => e.lead_id === lead_id);
+        events = events.filter(e => String(e.lead_id) === String(lead_id));
       }
       events.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
       return res.json({ ok: true, data: events });
@@ -630,28 +989,35 @@ app.post('/api/events', async (req, res) => {
   try {
     const b = req.body || {};
     const ev = {
-      id: b.id || ('ev_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8)),
-      lead_id: b.lead_id || '',
-      type: b.type || 'note',
-      ancien_statut: b.ancien_statut || '',
-      nouveau_statut: b.nouveau_statut || '',
-      note: b.note || '',
-      date_rappel: b.date_rappel || '',
-      auteur: b.auteur || 'Admin',
+      id: b.id || ('ev_' + Date.now() + '_' + crypto.randomBytes(3).toString('hex')),
+      lead_id: String(b.lead_id || ''),
+      type: String(b.type || 'note'),
+      ancien_statut: String(b.ancien_statut || ''),
+      nouveau_statut: String(b.nouveau_statut || ''),
+      note: String(b.note || ''),
+      date_rappel: String(b.date_rappel || ''),
+      auteur: String(b.auteur || 'Admin'),
       created_at: b.created_at || new Date().toISOString()
     };
+
+    if (!ev.lead_id) {
+      return res.status(400).json({ ok: false, error: 'lead_id is required' });
+    }
 
     if (pool) {
       await pool.query(
         `INSERT INTO events (id, lead_id, type, ancien_statut, nouveau_statut, note, date_rappel, auteur, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+         ON CONFLICT (id) DO NOTHING`,
         [ev.id, ev.lead_id, ev.type, ev.ancien_statut, ev.nouveau_statut, ev.note, ev.date_rappel, ev.auteur, ev.created_at]
       );
       return res.json({ ok: true, data: ev });
     } else {
       const events = readFallbackEvents();
-      events.unshift(ev);
-      writeFallbackEvents(events);
+      if (!events.some(x => x.id === ev.id)) {
+        events.unshift(ev);
+        writeFallbackEvents(events);
+      }
       return res.json({ ok: true, data: ev });
     }
   } catch (err) {
@@ -660,18 +1026,22 @@ app.post('/api/events', async (req, res) => {
   }
 });
 
-// DELETE LEAD (DELETE /api/leads/:id)
+// DELETE LEAD + ITS EVENTS (DELETE /api/leads/:id)
 app.delete('/api/leads/:id', async (req, res) => {
   try {
     const { id } = req.params;
     if (pool) {
-      await pool.query('DELETE FROM leads WHERE id = $1', [id]);
-      return res.json({ ok: true, deleted: true });
+      await pool.query('DELETE FROM events WHERE lead_id = $1', [id]);
+      const delRes = await pool.query('DELETE FROM leads WHERE id = $1 RETURNING id', [id]);
+      return res.json({ ok: true, deleted: delRes.rowCount > 0 });
     } else {
       let leads = readFallbackLeads();
-      leads = leads.filter(l => l.id !== id);
+      const before = leads.length;
+      leads = leads.filter(l => String(l.id) !== String(id));
       writeFallbackLeads(leads);
-      return res.json({ ok: true, deleted: true });
+      let events = readFallbackEvents().filter(e => String(e.lead_id) !== String(id));
+      writeFallbackEvents(events);
+      return res.json({ ok: true, deleted: leads.length < before });
     }
   } catch (err) {
     console.error('[API Leads] Delete error:', err);
@@ -679,10 +1049,57 @@ app.delete('/api/leads/:id', async (req, res) => {
   }
 });
 
-// IMPORT & INJECT GOOGLE SHEET LEADS INTO RAILWAY DATABASE (POST /api/leads/import-sheet)
+// DEDUPLICATE LEADS IN POSTGRESQL BY PHONE (POST /api/leads/dedupe)
+app.post('/api/leads/dedupe', async (req, res) => {
+  try {
+    let removed = 0;
+    if (pool) {
+      const all = (await pool.query('SELECT * FROM leads ORDER BY created_at ASC')).rows;
+      const byPhone = new Map();
+      for (const row of all) {
+        const key = phoneKey(row.phone) || ('id_' + row.id);
+        if (!byPhone.has(key)) {
+          byPhone.set(key, row);
+        } else {
+          const keeper = byPhone.get(key);
+          // Prefer keeping non-Nouveau status or richer record
+          let status = keeper.status;
+          if (row.status && row.status !== 'Nouveau' && status === 'Nouveau') status = row.status;
+          let notes = keeper.notes || '';
+          if (row.notes && !notes.includes(row.notes)) notes = (notes ? notes + ' | ' : '') + row.notes;
+          await pool.query('UPDATE leads SET status = $1, notes = $2 WHERE id = $3', [status, notes, keeper.id]);
+          await pool.query('UPDATE events SET lead_id = $1 WHERE lead_id = $2 AND type <> $3', [keeper.id, row.id, 'creation']);
+          await pool.query('DELETE FROM events WHERE lead_id = $1', [row.id]);
+          await pool.query('DELETE FROM leads WHERE id = $1', [row.id]);
+          removed++;
+        }
+      }
+    } else {
+      const all = readFallbackLeads();
+      const seen = new Map();
+      const kept = [];
+      for (const row of all) {
+        const key = phoneKey(row.phone) || ('id_' + row.id);
+        if (!seen.has(key)) {
+          seen.set(key, row);
+          kept.push(row);
+        } else {
+          removed++;
+        }
+      }
+      writeFallbackLeads(kept);
+    }
+    return res.json({ ok: true, removed });
+  } catch (err) {
+    console.error('[API Leads Dedupe] Error:', err);
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+// IMPORT & INJECT GOOGLE SHEET LEADS INTO DATABASE (POST /api/leads/import-sheet)
 app.post('/api/leads/import-sheet', async (req, res) => {
   try {
-    const sheetUrl = req.body?.sheetUrl || process.env.SHEET_URL || process.env.GOOGLE_SHEET_URL;
+    const sheetUrl = (req.body && req.body.sheetUrl) || process.env.SHEET_URL || process.env.GOOGLE_SHEET_URL;
     if (!sheetUrl) {
       return res.status(400).json({ ok: false, error: 'SHEET_URL is not configured.' });
     }
@@ -771,11 +1188,13 @@ app.use((req, res) => {
   }
 });
 
-// Start Server
-app.listen(PORT, '0.0.0.0', () => {
-  console.log(`=========================================`);
-  console.log(`🚀 IDARATI Server running on port ${PORT}`);
-  console.log(`📦 Database Mode: ${dbType}`);
-  console.log(`🌐 Local URL: http://localhost:${PORT}`);
-  console.log(`=========================================`);
+// Start Server only after database tables / fallback files are verified/created
+dbReadyPromise.finally(() => {
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`=========================================`);
+    console.log(`🚀 IDARATI Server running on port ${PORT}`);
+    console.log(`📦 Database Mode: ${dbType} (connected: ${dbConnected})`);
+    console.log(`🌐 Local URL: http://localhost:${PORT}`);
+    console.log(`=========================================`);
+  });
 });

@@ -123,7 +123,10 @@ function doPost(e) {
     sh.appendRow(row);
 
     // 5) إرسال الحدث إلى Meta Conversions API (Graph API v21.0) بنفس معرّف الحدث (lead_IDR-xxxxxx)
-    sendMetaConversionsAPI_(p);
+    // يُتخطى فقط إذا كان سيرفر Railway قد أرسله مسبقاً (skip_capi=1) لمنع التكرار
+    if (!p.skip_capi && p.skip_capi !== '1') {
+      sendMetaConversionsAPI_(p);
+    }
 
     if (NOTIFY_EMAIL) {
       MailApp.sendEmail(NOTIFY_EMAIL,

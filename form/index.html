@@ -1168,40 +1168,21 @@ form.addEventListener("submit", function(e){
   });
   btn.disabled=true; btn.textContent=T[lang].sending;
 
-  // حفظ الطلب فوراً في لوحة التحكم IDARATI CRM
-  try {
-    var storedLeads = JSON.parse(localStorage.getItem("idarati_leads_db") || "[]");
-    var newLeadObj = {
-      id: requestId,
-      event_id: eventId,
-      date: new Date().toISOString(),
-      full_name: f.full_name.value.trim(),
-      company_name: f.company_name.value.trim() || "قيد التسمية",
-      activity: f.activity.value.trim(),
-      phone: f.phone.value.trim(),
-      email: f.email.value.trim(),
-      wilaya: w === "Blida" ? "Blida" : "Alger",
-      lang: lang,
-      source: utm() || "landing",
-      page: location.href.split("#")[0],
-      status: "Nouveau",
-      notes: ""
-    };
-    storedLeads.unshift(newLeadObj);
-    localStorage.setItem("idarati_leads_db", JSON.stringify(storedLeads));
-    localStorage.setItem("idarati_last_lead_time", String(Date.now()));
-    if (window.BroadcastChannel) {
-      new BroadcastChannel('idarati_leads_channel').postMessage({ type: 'new_lead', name: newLeadObj.full_name });
-    }
-  } catch(err) {
-    console.error("Local storage lead save error:", err);
-  }
+  function done(savedLeadId){
+    var finalReqId = savedLeadId || requestId;
+    var finalEvId = "lead_" + String(finalReqId).replace(/^lead_/, "");
+    // Notify any open CRM tab to refresh from PostgreSQL immediately
+    try {
+      localStorage.setItem("idarati_last_lead_time", String(Date.now()));
+      if (window.BroadcastChannel) {
+        new BroadcastChannel('idarati_leads_channel').postMessage({ type: 'new_lead', name: f.full_name.value.trim() });
+      }
+    } catch(e){}
 
-  function done(){
     // Record internal funnel progress in journey
     if (window.IDARATI_JOURNEY) {
       window.IDARATI_JOURNEY.trackLeadConversion({
-        eventId: eventId,
+        eventId: finalEvId,
         wilaya: w,
         activity: f.activity.value.trim(),
         company_name: f.company_name.value.trim()
@@ -1210,8 +1191,8 @@ form.addEventListener("submit", function(e){
 
     try {
       localStorage.setItem("idarati_last_lead", JSON.stringify({
-        id: requestId,
-        event_id: eventId,
+        id: finalReqId,
+        event_id: finalEvId,
         full_name: f.full_name.value.trim(),
         phone: f.phone.value.trim(),
         email: f.email.value.trim(),
@@ -1223,16 +1204,16 @@ form.addEventListener("submit", function(e){
 
     // Redirect to dedicated Thank You page with deterministic request ID and customer details for Advanced Matching
     // Conversion events (Lead & CompleteRegistration) fire on the thank-you screen guarded by sessionStorage
-    var thankYouUrl = "/thank-you/?id=" + encodeURIComponent(requestId) + 
-      "&name=" + encodeURIComponent(f.full_name.value.trim()) + 
-      "&w=" + encodeURIComponent(w) + 
+    var thankYouUrl = "/thank-you/?id=" + encodeURIComponent(finalReqId) +
+      "&name=" + encodeURIComponent(f.full_name.value.trim()) +
+      "&w=" + encodeURIComponent(w) +
       "&phone=" + encodeURIComponent(f.phone.value.trim());
     if (f.email.value.trim()) thankYouUrl += "&email=" + encodeURIComponent(f.email.value.trim());
     if (testEventCode) thankYouUrl += "&test_event_code=" + encodeURIComponent(testEventCode);
     window.location.href = thankYouUrl;
   }
 
-  // 1) إرسال الطلب وحفظه في قاعدة بيانات ريلواي (Railway PostgreSQL API)
+  // 1) Save FIRST into PostgreSQL via /api/leads (server handles async Google Sheets + Meta CAPI non-blockingly)
   var postPayload = {
     id: requestId,
     event_id: eventId,
@@ -1241,7 +1222,7 @@ form.addEventListener("submit", function(e){
     activity: f.activity.value.trim(),
     phone: f.phone.value.trim(),
     email: f.email.value.trim(),
-    wilaya: w,
+    wilaya: w === "Blida" ? "Blida" : "Alger",
     lang: lang,
     source: utm() || "landing",
     page: location.href.split("#")[0],
@@ -1251,27 +1232,34 @@ form.addEventListener("submit", function(e){
     userAgent: navigator.userAgent
   };
 
-  var apiReq = fetch("/api/leads", {
+  fetch("/api/leads", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(postPayload)
-  }).catch(function(err){
-    console.warn("Railway API save warning:", err);
-  });
-
-  // 2) إرسال نسخة احتياطية متزامنة إلى Google Sheets إذا كان SHEET_URL متوفراً
-  var sheetReq = (C.SHEET_URL)
-    ? fetch(C.SHEET_URL, { method: "POST", mode: "no-cors", body: data }).catch(function(err){
-        console.warn("Google Sheets save warning:", err);
-      })
-    : Promise.resolve();
-
-  // إتمام التحويل وتوجيه العميل إلى صفحة الشكر فور تسجيل الطلب
-  Promise.allSettled([apiReq, sheetReq]).then(function(){
-    done();
-  }).catch(function(){
-    done();
-  });
+    body: JSON.stringify(postPayload),
+    signal: (typeof AbortSignal !== "undefined" && AbortSignal.timeout) ? AbortSignal.timeout(10000) : undefined
+  })
+    .then(function(res){
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      return res.json();
+    })
+    .then(function(json){
+      if (!json || !json.ok) throw new Error((json && json.error) || "API error");
+      done(json.id || requestId);
+    })
+    .catch(function(err){
+      console.warn("Primary PostgreSQL API failed, trying Google Sheets fallback:", err);
+      if (C.SHEET_URL) {
+        fetch(C.SHEET_URL, { method: "POST", mode: "no-cors", body: data })
+          .then(function(){ done(requestId); })
+          .catch(function(){
+            btn.disabled = false; btn.textContent = T[lang].submit;
+            status.className = "status err"; status.textContent = T[lang].e_send;
+          });
+      } else {
+        btn.disabled = false; btn.textContent = T[lang].submit;
+        status.className = "status err"; status.textContent = T[lang].e_send;
+      }
+    });
 });
 
 /* Reveal on scroll */

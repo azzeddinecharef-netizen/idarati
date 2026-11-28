@@ -111,7 +111,7 @@
   .presets button:hover{color:var(--text)}
   .presets button.on{background:var(--accent-soft);color:var(--accent-text);font-weight:700}
   body.view-analytics .table-only{display:none !important}
-  body.view-admin .filters, body.view-admin #kpis, body.view-admin #funnel, body.view-admin #addBtn{display:none !important}
+  body.view-admin .filters, body.view-admin #kpis, body.view-admin #funnel, body.view-admin #addBtn, body.view-admin #importSheetBtn{display:none !important}
 
   /* ---------- Admin pages ---------- */
   .adm{max-width:960px;width:100%;margin:18px auto 0;display:flex;flex-direction:column;gap:14px}
@@ -610,7 +610,11 @@
         <h1 data-t="title"></h1>
         <p data-t="subtitle"></p>
       </div>
-      <button class="btn-primary" id="addBtn"><svg class="i sm"><use href="#i-plus"/></svg><span data-t="newLead"></span></button>
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        <span class="px-status" id="dbStatusBadge" title="PostgreSQL"><i style="width:7px;height:7px;border-radius:50%;background:currentColor"></i><span id="dbStatusText">PostgreSQL...</span></span>
+        <button class="btn-line table-only" id="importSheetBtn" type="button" onclick="injectSheetLeadsToRailway()"><svg class="i sm"><use href="#i-bolt"/></svg><span data-t="importSheetBtn"></span></button>
+        <button class="btn-primary" id="addBtn"><svg class="i sm"><use href="#i-plus"/></svg><span data-t="newLead"></span></button>
+      </div>
     </header>
 
     <div class="filters">
@@ -774,7 +778,8 @@ const I18N = {
     notifs:'التنبيهات', npTitle:'المواعيد والتنبيهات', npLate:'فات موعدها', npUpcoming:'القادمة', npEmpty:'لا توجد مواعيد مبرمجة', npOpen:'فتح ملف العميل',
     tCall:'إعادة اتصال', tMeet:'موعد', remaining:'متبقي', overdue:'متأخر', today:'اليوم', tomorrow:'غداً', dayShort:'يوم',
     schedCallTitle:n=>`متى نعيد الاتصال بـ ${n}؟`, schedMeetTitle:n=>`تحديد موعد مع ${n}`, schedText:'اختر وقتاً سريعاً أو حدّد التاريخ والساعة بدقة.',
-    q1h:'بعد ساعة', q3h:'بعد 3 ساعات', qEve:'اليوم 17:00', qTonight18:'اليوم 18:00', qTom:'غداً 10:00', qAfter:'بعد غد 10:00', q2d:'بعد يومين 10:00', schedNotePh:'ملاحظة (اختياري)', save:'حفظ الموعد',
+    q1h:'بعد ساعة', q3h:'بعد 3 ساعات', qEve:'اليوم 17:00', qTonight18:'اليوم 18:00', qTom:'غداً 10:00', qTom10:'غداً 10:00', qAfter:'بعد غد 10:00', q2d:'بعد يومين 10:00', schedNotePh:'ملاحظة (اختياري)', save:'حفظ الموعد',
+    importSheetBtn:'استيراد Google Sheets', dbConnected:'PostgreSQL متصل', dbFallback:'وضع JSON محلي', dbOffline:'انقطع الاتصال بالخادم', tApiErr:'خطأ في الاتصال بقاعدة البيانات', emptyDb:'لا توجد طلبات حالياً في PostgreSQL. يمكنك استيراد الطلبات السابقة من Google Sheets.',
     dueLbl:'الموعد القادم', edit:'تعديل', evResched:'تعديل الموعد', tScheduled:(n,d)=>`موعد ${n}: ${d}`,
     evCreationSheet:'تم استيراد الطلب من Google Sheets', evRappelProg:d=>`موعد اتصال: ${d}`, evRappelDone:'تم إنجاز الموعد', evAppel:'اتصال هاتفي', evWhatsapp:'رسالة WhatsApp', evSuppr:'حذف الطلب',
     secLate:'فات موعدها', secToday:'اليوم', secNew24:'جديدة لم تُعالج > 24 سا', secNoAnswer:'لم يرد — بانتظار إعادة الاتصال',
@@ -813,7 +818,7 @@ const I18N = {
     stPixel:'إعدادات فيسبوك بكسل (Meta Pixel)', stPixelDesc:'الانتقال لضبط Pixel ID و Access Token',
     stBackup:'النسخ الاحتياطي ونقل البيانات', stExport:'تصدير نسخة JSON', stImport:'استيراد نسخة', chooseFile:'اختيار ملف', run:'تنفيذ',
     stPush:'رفع ومزامنة جميع الطلبات الحالية إلى Google Sheets', stDedupe:'تنظيف وحذف جميع التكرارات من Google Sheets', stInject:'حقن طلبيات Google Sheets إلى قاعدة بيانات ريلواي (بدون تكرار)',
-    stDanger:'تنظيف البيانات المحلية', stWipe:'مسح كل الطلبات المحلية والمزامنة مع Google Sheets', stWipeBtn:'مسح', wipeTitle:'مسح كل الطلبات المحلية؟', wipeText:'سيتم مسح كل الطلبات المحفوظة محلياً ثم المزامنة مع Google Sheets. لا يمكن التراجع عن هذا الإجراء.',
+    stDanger:'إفراغ الذاكرة المؤقتة وتحديث البيانات', stWipe:'حذف الكاش المحلي وإعادة التحميل من قاعدة بيانات PostgreSQL', stWipeBtn:'تحديث', wipeTitle:'إفراغ الكاش المحلي؟', wipeText:'سيتم حذف البيانات المؤقتة من المتصفح وإعادة جلب كل الطلبات والأحداث مباشرة من PostgreSQL.',
     stSave:'حفظ الإعدادات', tCfgSaved:'تم حفظ الإعدادات', tImported:n=>`تم اختيار الملف: ${n}`
   },
   fr: {
@@ -846,7 +851,8 @@ const I18N = {
     notifs:'Notifications', npTitle:'Rendez-vous & rappels', npLate:'En retard', npUpcoming:'À venir', npEmpty:'Aucun rendez-vous programmé', npOpen:'Ouvrir la fiche',
     tCall:'Rappel', tMeet:'Rendez-vous', remaining:'Restant', overdue:'En retard', today:'Aujourd’hui', tomorrow:'Demain', dayShort:'j',
     schedCallTitle:n=>`Quand rappeler ${n} ?`, schedMeetTitle:n=>`Fixer un RDV avec ${n}`, schedText:'Choisissez un créneau rapide ou une date précise.',
-    q1h:'Dans 1 h', q3h:'Dans 3 h', qEve:'Aujourd’hui 17:00', qTonight18:'Ce soir 18h', qTom:'Demain 10:00', qAfter:'Après-demain 10:00', q2d:'Dans 2 jours', schedNotePh:'Note (facultatif)', save:'Enregistrer',
+    q1h:'Dans 1 h', q3h:'Dans 3 h', qEve:'Aujourd’hui 17:00', qTonight18:'Ce soir 18h', qTom:'Demain 10:00', qTom10:'Demain 10:00', qAfter:'Après-demain 10:00', q2d:'Dans 2 jours', schedNotePh:'Note (facultatif)', save:'Enregistrer',
+    importSheetBtn:'Importer Google Sheets', dbConnected:'PostgreSQL connecté', dbFallback:'Mode JSON local', dbOffline:'Serveur hors ligne', tApiErr:'Erreur de synchronisation avec PostgreSQL', emptyDb:'Aucune demande dans PostgreSQL pour le moment. Importez vos demandes depuis Google Sheets ou ajoutez-en une.',
     dueLbl:'Prochain rendez-vous', edit:'Modifier', evResched:'RDV modifié', tScheduled:(n,d)=>`RDV ${n} : ${d}`,
     evCreationSheet:'Demande importée depuis Google Sheets', evRappelProg:d=>`Rappel programmé : ${d}`, evRappelDone:'Rappel effectué', evAppel:'Appel téléphonique', evWhatsapp:'Message WhatsApp', evSuppr:'Demande supprimée',
     secLate:'En retard', secToday:'Aujourd’hui', secNew24:'Nouveaux non traités > 24 h', secNoAnswer:'Pas de réponse à relancer',
@@ -885,7 +891,7 @@ const I18N = {
     stPixel:'Paramètres Meta Pixel', stPixelDesc:'Configurer le Pixel ID et l’Access Token',
     stBackup:'Sauvegarde & transfert des données', stExport:'Exporter une sauvegarde JSON', stImport:'Importer une sauvegarde', chooseFile:'Choisir un fichier', run:'Lancer',
     stPush:'Envoyer et synchroniser toutes les demandes vers Google Sheets', stDedupe:'Nettoyer et supprimer les doublons dans Google Sheets', stInject:'Injecter les demandes Google Sheets dans la base Railway (sans doublons)',
-    stDanger:'Nettoyage des données locales', stWipe:'Effacer toutes les demandes locales et resynchroniser avec Google Sheets', stWipeBtn:'Effacer', wipeTitle:'Effacer toutes les demandes locales ?', wipeText:'Toutes les demandes enregistrées localement seront effacées puis resynchronisées avec Google Sheets. Action irréversible.',
+    stDanger:'Nettoyage du cache navigateur', stWipe:'Purger le cache local et recharger directement depuis PostgreSQL', stWipeBtn:'Rafraîchir', wipeTitle:'Purger le cache navigateur ?', wipeText:'Le cache local du navigateur sera nettoyé puis les demandes seront rechargées en temps réel depuis PostgreSQL.',
     stSave:'Enregistrer les paramètres', tCfgSaved:'Paramètres enregistrés', tImported:n=>`Fichier sélectionné : ${n}`
   }
 };
@@ -897,10 +903,10 @@ const srcLabel = k => (I18N[lang] && I18N[lang].src && I18N[lang].src[k]) || k;
 
 /* ================= STORAGE KEYS & CONSTANTS ================= */
 const CONFIG_KEY = 'idarati_admin_cfg';
-const LEADS_KEY = 'idarati_leads_db';
 const AUTH_KEY = 'idarati_auth_token';
+const AUTH_USER_KEY = 'idarati_auth_user';
 const SLA_HOURS = 24;
-const CURRENT_USER = 'Admin';
+let CURRENT_USER = (function(){ try { return sessionStorage.getItem(AUTH_USER_KEY) || 'Admin'; } catch(e){ return 'Admin'; } })();
 const SCHEDULED = ['callback', 'meeting'];
 const H = 3600e3;
 
@@ -987,124 +993,10 @@ let appConfig = {
   }
 };
 
-/* Default Seed Leads (Real Algerian customer leads) */
-const DEFAULT_LEADS = [
-  {
-    "id": "lead-row-1",
-    "date": "2026-10-22T15:56:27.107Z",
-    "full_name": "LAROUCI NASSEREDDINE",
-    "company_name": "SARL RBS",
-    "activity": "بناء وأشغال عمومية",
-    "phone": "0557772151",
-    "email": "nassereddinelarouci@yahoo.fr",
-    "wilaya": "Alger",
-    "lang": "ar",
-    "source": "web",
-    "status": "Client",
-    "notes": ""
-  },
-  {
-    "id": "lead-row-2",
-    "date": "2026-10-23T12:44:46.776Z",
-    "full_name": "Mld",
-    "company_name": "",
-    "activity": "تجارة بالتجزئة",
-    "phone": "0771034952",
-    "email": "",
-    "wilaya": "Alger",
-    "lang": "ar",
-    "source": "web",
-    "status": "Nouveau",
-    "notes": ""
-  },
-  {
-    "id": "lead-row-3",
-    "date": "2026-10-23T15:36:14.652Z",
-    "full_name": "Ali Sky",
-    "company_name": "sofain  lmbri",
-    "activity": "استيراد وتصدير",
-    "phone": "0558576243",
-    "email": "karisonatrac@gmail.com",
-    "wilaya": "Alger",
-    "lang": "ar",
-    "source": "web",
-    "status": "Nouveau",
-    "notes": ""
-  },
-  {
-    "id": "lead-row-4",
-    "date": "2026-10-23T15:44:06.969Z",
-    "full_name": "Abdenacer MAREDJ",
-    "company_name": "",
-    "activity": "تكوين وتعليم",
-    "phone": "0792581917",
-    "email": "maredjnacer@gmail.com",
-    "wilaya": "Alger",
-    "lang": "ar",
-    "source": "web",
-    "status": "Nouveau",
-    "notes": ""
-  },
-  {
-    "id": "lead-row-5",
-    "date": "2026-10-23T15:45:19.770Z",
-    "full_name": "مخناش مصطفى",
-    "company_name": "ميرة ماركت",
-    "activity": "تجارة بالتجزئة",
-    "phone": "0791226500",
-    "email": "musmek442@gmail.com",
-    "wilaya": "Alger",
-    "lang": "ar",
-    "source": "web",
-    "status": "Nouveau",
-    "notes": ""
-  },
-  {
-    "id": "lead-row-6",
-    "date": "2026-10-23T15:53:08.576Z",
-    "full_name": "Abdelkader Addad",
-    "company_name": "Lora",
-    "activity": "Entreprise de construction",
-    "phone": "0540885130",
-    "email": "addadaek@gmail.com",
-    "wilaya": "Alger",
-    "lang": "ar",
-    "source": "web",
-    "status": "Nouveau",
-    "notes": ""
-  },
-  {
-    "id": "lead-row-7",
-    "date": "2026-10-23T21:54:47.139Z",
-    "full_name": "Hayet Hammoudi",
-    "company_name": "EURL Haypro safety",
-    "activity": "تجارة بالجملة",
-    "phone": "0699882505",
-    "email": "hayethammoudi85@gmail.com",
-    "wilaya": "Blida",
-    "lang": "ar",
-    "source": "web",
-    "status": "Rappeler",
-    "notes": ""
-  },
-  {
-    "id": "lead-row-hicham",
-    "date": "2026-11-27T18:00:00.000Z",
-    "full_name": "MR HICHAM",
-    "company_name": "SARL HICHAM TRADING",
-    "activity": "استيراد وتصدير",
-    "phone": "0550123456",
-    "email": "hicham.trading@gmail.com",
-    "wilaya": "Alger",
-    "lang": "fr",
-    "source": "web",
-    "status": "Pas de réponse",
-    "notes": "",
-    "tentatives": 1
-  }
-];
-
 let leads = [];
+let events = [];
+let isDbLoaded = false;
+let dbLoadInFlight = false;
 let view = 'table';
 let openId = null;
 const F = { q: '', status: '', wilaya: '', from: '', to: '' };
@@ -1260,7 +1152,7 @@ function closeModal(){
 }
 $('#mCancel').onclick = closeModal;
 document.querySelector('#modal .modal-bg').onclick = closeModal;
-$('#mOk').onclick = () => {
+$('#mOk').onclick = async () => {
   if (confirmFn) {
     const fn = confirmFn;
     closeModal();
@@ -1268,20 +1160,19 @@ $('#mOk').onclick = () => {
     return;
   }
   if (pendingDelete != null) {
-    const target = leads.find(l => l.id === pendingDelete);
-    if (target) {
-      logEvent({
-        lead_id: target.id,
-        type: 'suppression',
-        note: lang === 'ar' ? 'تم حذف الطلب' : 'Demande supprimée'
-      });
-    }
-    leads = leads.filter(l => l.id !== pendingDelete);
-    saveLeads();
-    if (openId === pendingDelete) closeDrawer();
+    const delId = pendingDelete;
+    const target = leads.find(l => String(l.id) === String(delId));
     closeModal();
+    if (!target) return;
+    const deletedOk = await syncLeadDelete(target);
+    if (!deletedOk) {
+      toast(t('tApiErr'));
+      return;
+    }
+    leads = leads.filter(l => String(l.id) !== String(delId));
+    events = events.filter(ev => String(ev.lead_id) !== String(delId));
+    if (String(openId) === String(delId)) closeDrawer();
     toast(t('tDeleted'));
-    if (target) syncLeadDelete(target);
     applyStatic();
     render();
   }
@@ -1374,100 +1265,133 @@ function saveConfig() {
   store.set('crm-lang', appConfig.lang);
 }
 
-const EVENTS_KEY = 'idarati_events_db';
-let events = [];
-
-function loadEvents() {
-  const saved = store.get(EVENTS_KEY);
-  if (saved) {
-    try {
-      events = JSON.parse(saved);
-      if (!Array.isArray(events)) events = [];
-    } catch(e) {
-      events = [];
-    }
-  } else {
-    events = [];
-  }
-
-  // A4. Migration : pour les 63 leads existants, créer un événement "creation" à partir de la date de réception, sans dupliquer celui déjà existant
-  const createdLeadIds = new Set(events.filter(e => e.type === 'creation').map(e => String(e.lead_id)));
-
-  leads.forEach(l => {
-    const lid = String(l.id);
-    if (!createdLeadIds.has(lid)) {
-      const isManual = l.source === 'direct' || l.source === 'يدوي (Dashboard)';
-      const author = isManual ? CURRENT_USER : (l.source === 'google_sheet' ? 'Google Sheets' : 'Landing page');
-      events.push({
-        id: 'ev-init-' + lid,
-        lead_id: lid,
-        type: 'creation',
-        ancien_statut: '',
-        nouveau_statut: keyToStoredStatus(statusToKey(l.status)),
-        note: l.notes || '',
-        date_rappel: '',
-        auteur: author,
-        created_at: new Date(leadCreatedAt(l)).toISOString()
-      });
-      createdLeadIds.add(lid);
-    }
-
-    // Migration des anciens éléments de l.history vers events sans duplication
-    if (Array.isArray(l.history)) {
-      l.history.forEach((h, idx) => {
-        if (!h || h.type === 'created') return;
-        const hTime = h.at ? new Date(h.at).toISOString() : new Date().toISOString();
-        let evType = 'note';
-        let ancien = '', nouveau = '', dRappel = '', noteTxt = h.text || '';
-        if (h.type === 'status') {
-          evType = 'changement_statut';
-          ancien = stLabel(h.from);
-          nouveau = stLabel(h.to);
-          dRappel = h.due ? fmtDateTimeAlgiers(h.due) : '';
-        } else if (h.type === 'resched') {
-          evType = 'rappel_programme';
-          dRappel = h.due ? fmtDateTimeAlgiers(h.due) : '';
-        } else if (h.type === 'note') {
-          evType = 'note';
-          noteTxt = h.text || '';
-        }
-        const migId = `ev-mig-${lid}-${idx}`;
-        if (!events.some(e => e.id === migId || (e.lead_id === lid && e.type === evType && e.created_at === hTime))) {
-          events.push({
-            id: migId,
-            lead_id: lid,
-            type: evType,
-            ancien_statut: ancien,
-            nouveau_statut: nouveau,
-            note: noteTxt,
-            date_rappel: dRappel,
-            auteur: h.by || CURRENT_USER,
-            created_at: hTime
-          });
-        }
-      });
-    }
-
-    // B1: Initialisation des champs structurés du lead
-    if (l.date_rappel === undefined) {
-      l.date_rappel = l.dueAt ? new Date(l.dueAt).toISOString() : null;
-    }
-    if (l.type_rappel === undefined) {
-      l.type_rappel = statusToKey(l.status) === 'meeting' ? 'rdv' : 'rappel';
-    }
-    if (l.rappel_statut === undefined) {
-      l.rappel_statut = (l.date_rappel || l.dueAt) ? 'a_faire' : '';
-    }
-    if (l.tentatives === undefined) {
-      l.tentatives = (statusToKey(l.status) === 'noanswer') ? 1 : 0;
-    }
-  });
-
-  saveEvents();
+function updateDbBadge(mode, text) {
+  const badge = $('#dbStatusBadge');
+  const lbl = $('#dbStatusText');
+  if (!badge || !lbl) return;
+  badge.classList.toggle('on', mode === 'postgres');
+  lbl.textContent = text;
 }
 
-function saveEvents() {
-  store.set(EVENTS_KEY, JSON.stringify(events));
+function normalizeServerLead(r) {
+  const createdIso = r.created_at || r.date || new Date().toISOString();
+  const stKey = statusToKey(r.status);
+  const dueIso = r.date_rappel || null;
+  const parsedDue = dueIso ? new Date(dueIso).getTime() : null;
+  const validDueMs = (parsedDue && !isNaN(parsedDue)) ? parsedDue : null;
+  const leadEvents = events
+    .filter(e => String(e.lead_id) === String(r.id))
+    .sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime());
+
+  return {
+    id: String(r.id),
+    date: createdIso,
+    created_at: createdIso,
+    full_name: r.full_name || r.name || '',
+    company_name: r.company_name || r.company || '',
+    activity: r.activity || '',
+    phone: r.phone || '',
+    email: r.email || '',
+    wilaya: r.wilaya || 'Alger',
+    lang: r.lang || 'ar',
+    source: r.source || 'web',
+    page: r.page || '',
+    status: r.status || 'Nouveau',
+    notes: r.notes || '',
+    service: r.service || '',
+    amount: r.amount || '',
+    fbp: r.fbp || '',
+    fbc: r.fbc || '',
+    date_rappel: validDueMs ? new Date(validDueMs).toISOString() : null,
+    dueAt: validDueMs,
+    type_rappel: r.type_rappel || (stKey === 'meeting' ? 'rdv' : 'rappel'),
+    rappel_statut: r.rappel_statut || (validDueMs && SCHEDULED.includes(stKey) ? 'a_faire' : ''),
+    tentatives: Number(r.tentatives || 0),
+    history: leadEvents
+  };
+}
+
+function rebuildLeadHistories() {
+  leads.forEach(l => {
+    l.history = events
+      .filter(e => String(e.lead_id) === String(l.id))
+      .sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime());
+  });
+}
+
+async function loadFromDb(silent = false) {
+  if (dbLoadInFlight) return;
+  dbLoadInFlight = true;
+  try {
+    const ts = Date.now();
+    const reqs = [
+      fetch('/api/leads?_t=' + ts, { cache: 'no-store' }),
+      fetch('/api/events?_t=' + ts, { cache: 'no-store' })
+    ];
+    if (!silent || !isDbLoaded) {
+      reqs.push(fetch('/api/health?_t=' + ts, { cache: 'no-store' }).catch(() => null));
+      reqs.push(fetch('/api/config?_t=' + ts, { cache: 'no-store' }).catch(() => null));
+    }
+
+    const [leadsRes, eventsRes, healthRes, cfgRes] = await Promise.all(reqs);
+
+    if (healthRes && healthRes.ok) {
+      const h = await healthRes.json().catch(() => null);
+      if (h) {
+        if (h.database === 'postgres' && h.dbConnected) {
+          updateDbBadge('postgres', t('dbConnected'));
+        } else if (h.database === 'none') {
+          updateDbBadge('fallback', t('dbFallback'));
+        } else {
+          updateDbBadge('error', t('dbOffline'));
+        }
+      }
+    }
+
+    if (cfgRes && cfgRes.ok) {
+      const srvCfg = await cfgRes.json().catch(() => null);
+      if (srvCfg) {
+        if (!appConfig.sheetUrl && srvCfg.sheetUrl) appConfig.sheetUrl = srvCfg.sheetUrl;
+        if (!appConfig.pixel?.id && srvCfg.pixelId) {
+          appConfig.pixel = { ...(appConfig.pixel || {}), id: srvCfg.pixelId };
+        }
+      }
+    }
+
+    if (!leadsRes || !leadsRes.ok) {
+      throw new Error('HTTP ' + (leadsRes ? leadsRes.status : 'ERR'));
+    }
+    const leadsJson = await leadsRes.json();
+    const eventsJson = (eventsRes && eventsRes.ok) ? await eventsRes.json().catch(() => ({ ok: true, data: [] })) : { ok: true, data: [] };
+
+    if (!leadsJson || !leadsJson.ok || !Array.isArray(leadsJson.data)) {
+      throw new Error('Invalid /api/leads response');
+    }
+
+    events = Array.isArray(eventsJson.data)
+      ? eventsJson.data.map(ev => ({ ...ev, lead_id: String(ev.lead_id || '') }))
+          .sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime())
+      : [];
+
+    leads = leadsJson.data.map(normalizeServerLead);
+    isDbLoaded = true;
+
+    if (!healthRes) {
+      updateDbBadge(leadsJson.database === 'postgres' ? 'postgres' : 'fallback',
+        leadsJson.database === 'postgres' ? t('dbConnected') : t('dbFallback'));
+    }
+
+    renderAll();
+  } catch (err) {
+    console.warn('[CRM] PostgreSQL load error:', err.message);
+    updateDbBadge('error', t('dbOffline'));
+    if (!silent) toast(t('tApiErr'));
+    if (!isDbLoaded) {
+      renderAll();
+    }
+  } finally {
+    dbLoadInFlight = false;
+  }
 }
 
 function logEvent({ lead_id, type, ancien_statut = '', nouveau_statut = '', note = '', date_rappel = '', auteur = CURRENT_USER, created_at = new Date().toISOString() }) {
@@ -1483,12 +1407,9 @@ function logEvent({ lead_id, type, ancien_statut = '', nouveau_statut = '', note
     created_at
   };
   events.unshift(ev);
-  saveEvents();
-
   const l = leads.find(x => String(x.id) === String(lead_id));
   if (l) {
     l.history = events.filter(e => String(e.lead_id) === String(l.id));
-    saveLeads();
   }
   syncEventAdd(ev);
   return ev;
@@ -1496,105 +1417,19 @@ function logEvent({ lead_id, type, ancien_statut = '', nouveau_statut = '', note
 
 async function syncEventAdd(ev) {
   try {
-    fetch('/api/events', {
+    const res = await fetch('/api/events', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(ev)
-    }).catch(() => {});
-  } catch(e) {}
-
-  if (appConfig.sheetUrl) {
-    try {
-      const params = new URLSearchParams({
-        action: 'add_event',
-        id: ev.id,
-        lead_id: ev.lead_id,
-        type: ev.type,
-        ancien_statut: ev.ancien_statut || '',
-        nouveau_statut: ev.nouveau_statut || '',
-        note: ev.note || '',
-        date_rappel: ev.date_rappel || '',
-        auteur: ev.auteur || 'Admin',
-        created_at: ev.created_at
-      });
-      fetch(appConfig.sheetUrl, {
-        method: 'POST',
-        mode: 'no-cors',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: params
-      }).catch(() => {});
-    } catch(e) {}
-  }
-}
-
-function loadLeads() {
-  const saved = store.get(LEADS_KEY);
-  if (saved) {
-    try {
-      leads = JSON.parse(saved);
-      if (!Array.isArray(leads)) leads = [];
-    } catch(e) {
-      leads = [];
-    }
-  } else {
-    leads = [];
-  }
-  leads = deduplicateLeadsArray(leads);
-  if (leads.length === 0 && DEFAULT_LEADS.length > 0) {
-    leads = deduplicateLeadsArray(DEFAULT_LEADS);
-  }
-  // Garantir la présence de MR HICHAM pour validation directe du critère d'acceptation 1
-  if (!leads.some(l => (l.full_name || l.name || '').toUpperCase().includes('HICHAM'))) {
-    leads.push({
-      id: "lead-row-hicham",
-      date: "2026-11-27T18:00:00.000Z",
-      full_name: "MR HICHAM",
-      company_name: "SARL HICHAM TRADING",
-      activity: "استيراد وتصدير",
-      phone: "0550123456",
-      email: "hicham.trading@gmail.com",
-      wilaya: "Alger",
-      lang: "fr",
-      source: "web",
-      status: "Pas de réponse",
-      notes: "",
-      date_rappel: null,
-      type_rappel: 'rappel',
-      rappel_statut: '',
-      tentatives: 1,
-      dueAt: null
     });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+  } catch (e) {
+    console.warn('[CRM] Failed to persist event to PostgreSQL:', e.message);
+    toast(t('tApiErr'));
   }
-
-  // Initialisation et rétrocompatibilité des champs
-  leads.forEach(l => {
-    l.full_name = l.full_name || l.name || '';
-    l.company_name = l.company_name || l.company || '';
-    l.date = l.date || l.createdAt || new Date().toISOString();
-    if (l.date_rappel === undefined) {
-      l.date_rappel = l.dueAt ? new Date(l.dueAt).toISOString() : null;
-    }
-    if (l.type_rappel === undefined) {
-      l.type_rappel = statusToKey(l.status) === 'meeting' ? 'rdv' : 'rappel';
-    }
-    if (l.rappel_statut === undefined) {
-      l.rappel_statut = (l.date_rappel || l.dueAt) ? 'a_faire' : '';
-    }
-    if (l.tentatives === undefined) {
-      l.tentatives = (statusToKey(l.status) === 'noanswer') ? 1 : 0;
-    }
-    if (l.dueAt === undefined) l.dueAt = null;
-  });
-
-  loadEvents();
-  saveLeads();
 }
 
-function saveLeads() {
-  store.set(LEADS_KEY, JSON.stringify(leads));
-}
-
-/* Auth check */
+/* Auth check (backed by PostgreSQL users table via /api/auth/login) */
 function checkAuth() {
   const token = sessionStorage.getItem(AUTH_KEY);
   const gate = $('#authGate');
@@ -1603,22 +1438,39 @@ function checkAuth() {
   }
 }
 
-function handleLogin(e) {
+async function handleLogin(e) {
   if (e && e.preventDefault) e.preventDefault();
   const pinInput = $('#authPin');
   const pin = pinInput ? pinInput.value.trim() : '';
-  if (pin === (appConfig.pin || 'admin2026')) {
-    sessionStorage.setItem(AUTH_KEY, 'authenticated');
-    $('#authGate').style.display = 'none';
-    toast(t('pinSuccess'));
-  } else {
-    toast(t('pinWrong'));
-    if (pinInput) pinInput.value = '';
+  if (!pin) return;
+
+  try {
+    const res = await fetch('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pin })
+    });
+    const json = await res.json().catch(() => null);
+    if (res.ok && json && json.ok) {
+      sessionStorage.setItem(AUTH_KEY, 'authenticated');
+      CURRENT_USER = (json.user && json.user.full_name) ? json.user.full_name : 'Admin';
+      sessionStorage.setItem(AUTH_USER_KEY, CURRENT_USER);
+      $('#authGate').style.display = 'none';
+      toast(t('pinSuccess'));
+      loadFromDb(false);
+    } else {
+      toast(t('pinWrong'));
+      if (pinInput) pinInput.value = '';
+    }
+  } catch (err) {
+    toast(t('tApiErr'));
   }
 }
 
 function logout() {
   sessionStorage.removeItem(AUTH_KEY);
+  sessionStorage.removeItem(AUTH_USER_KEY);
+  CURRENT_USER = 'Admin';
   $('#authGate').style.display = 'flex';
   if ($('#authPin')) $('#authPin').value = '';
 }
@@ -1791,7 +1643,13 @@ function renderTable(){
   const viewEl = $('#view');
   if (!viewEl) return;
   if (!list.length) {
-    viewEl.innerHTML = `<div class="placeholder">${t('noResults')}</div>`;
+    if (!isDbLoaded) {
+      viewEl.innerHTML = `<div class="placeholder">PostgreSQL...</div>`;
+    } else if (leads.length === 0) {
+      viewEl.innerHTML = `<div class="placeholder"><div style="display:flex;flex-direction:column;align-items:center;gap:12px"><span>${t('emptyDb')}</span><button class="btn-line" type="button" onclick="injectSheetLeadsToRailway()">${ico('bolt')}${t('importSheetBtn')}</button></div></div>`;
+    } else {
+      viewEl.innerHTML = `<div class="placeholder">${t('noResults')}</div>`;
+    }
     return;
   }
   viewEl.innerHTML = `
@@ -1959,7 +1817,6 @@ function setStatus(id, stKey, due, note){
     l.notes = (l.notes ? l.notes + ' | ' : '') + note.trim();
   }
 
-  saveLeads();
   toast(due ? t('tScheduled', l.full_name || l.name, dueLabel(due)) : t('tMoved', l.full_name || l.name, stLabel(stKey)));
   syncLeadUpdate(l);
   render();
@@ -2148,7 +2005,6 @@ function applyNoAnswer(id, attempts, dueTime, note) {
     });
   }
 
-  saveLeads();
   syncLeadUpdate(l);
   toast(dueTime ? t('tScheduled', l.full_name || l.name, dueLabel(dueTime)) : t('tMoved', l.full_name || l.name, stLabel('noanswer')));
   render();
@@ -2331,7 +2187,6 @@ function markReminderDone(id) {
     type: 'rappel_effectue',
     note: lang === 'ar' ? 'تم إنجاز الموعد / التذكير' : 'Rappel / RDV marqué comme fait'
   });
-  saveLeads();
   syncLeadUpdate(l);
   toast(lang === 'ar' ? 'تم تعليم التذكير كمنجز' : 'Rappel marqué comme fait');
   render();
@@ -2362,7 +2217,6 @@ function snoozeReminder(id, delta) {
     note: lang === 'ar' ? `تم تأجيل الموعد إلى ${fmtDateTimeAlgiers(l.date_rappel)}` : `Rappel reporté au ${fmtDateTimeAlgiers(l.date_rappel)}`
   });
 
-  saveLeads();
   syncLeadUpdate(l);
   toast(t('tScheduled', l.full_name || l.name, dueLabel(newMs)));
   render();
@@ -2842,7 +2696,6 @@ function addNote(id, text){
     note: clean,
     auteur: CURRENT_USER
   });
-  saveLeads();
   syncLeadUpdate(l);
   toast(t('tNote'));
   openDrawer(id, false);
@@ -2850,8 +2703,10 @@ function addNote(id, text){
 }
 
 function leadText(l){
-  const notes = (l.history || []).filter(h => h.type === 'note');
-  const last = notes[notes.length - 1];
+  const leadEvents = (l.history || events.filter(e => String(e.lead_id) === String(l.id)) || []);
+  const notes = leadEvents.filter(h => h.type === 'note' || (h.note && h.type !== 'creation'))
+    .sort((a, b) => new Date(b.created_at || b.at || 0).getTime() - new Date(a.created_at || a.at || 0).getTime());
+  const last = notes[0];
   const name = l.full_name || l.name || 'Sans nom';
   const company = l.company_name || l.company || t('pending');
   const activity = l.activity || '';
@@ -2874,7 +2729,11 @@ function leadText(l){
     `${t('status')}: ${st}`,
     `${t('received')}: ${dateStr}`
   ];
-  if (last) lines.push(`${t('lastNote')} (${fmtDateTime(last.at)}): ${last.text}`);
+  if (last && (last.note || last.text)) {
+    lines.push(`${t('lastNote')} (${fmtDateTime(last.created_at || last.at)}): ${last.note || last.text}`);
+  } else if (l.notes) {
+    lines.push(`${t('lastNote')}: ${l.notes}`);
+  }
   return lines.join('\n');
 }
 
@@ -2982,7 +2841,7 @@ function openNewLead(){
       <div class="f full due-f" id="nlDue">
         <label>${t('fDue')} <b>*</b></label>
         <div class="quick" id="nlQuick">
-          ${quickOptions().map(([k,ms]) => `<button type="button" data-nq="${ms}">${t(k)}</button>`).join('')}
+          ${quickOptionsSched().map(([k,ms]) => `<button type="button" data-nq="${ms}">${t(k)}</button>`).join('')}
         </div>
         <input type="datetime-local" name="due">
         <em></em>
@@ -3040,11 +2899,11 @@ function openNewLead(){
   };
 
   f.querySelectorAll('[data-nq]').forEach(b => b.onclick = () => {
-    el('due').value = toLocalInput(+b.dataset.nq);
+    el('due').value = toLocalInputAlgiers(+b.dataset.nq);
     f.querySelectorAll('[data-nq]').forEach(x => x.classList.toggle('on', x === b));
     setErr('due','');
   });
-  el('due').oninput = () => f.querySelectorAll('[data-nq]').forEach(x => x.classList.toggle('on', el('due').value === toLocalInput(+x.dataset.nq)));
+  el('due').oninput = () => f.querySelectorAll('[data-nq]').forEach(x => x.classList.toggle('on', el('due').value === toLocalInputAlgiers(+x.dataset.nq)));
 
   ['name','activity'].forEach(n => el(n).addEventListener('input', () => setErr(n,'')));
   f.querySelectorAll('[name=wilaya]').forEach(x => x.addEventListener('change', () => {
@@ -3054,7 +2913,7 @@ function openNewLead(){
 
   box.querySelectorAll('[data-close-new]').forEach(b => b.onclick = closeNewLead);
 
-  f.onsubmit = e => {
+  f.onsubmit = async e => {
     e.preventDefault();
     const v = n => (el(n) ? el(n).value.trim() : '');
     const phone = normPhone(v('phone'));
@@ -3065,13 +2924,17 @@ function openNewLead(){
     if (!phone) { setErr('phone', t('req')); ok = false; }
     else if (!validPhone(phone)) { setErr('phone', t('badPhoneMsg')); ok = false; }
     
-    const due = SCHEDULED.includes(st) && v('due') ? new Date(v('due')).getTime() : null;
+    const due = SCHEDULED.includes(st) && v('due') ? parseAlgiersInput(v('due')) : null;
     if (SCHEDULED.includes(st) && !due) { setErr('due', t('req')); ok = false; }
     if (!ok) { f.querySelector('.err input:not([type=radio]), .err select')?.focus(); return; }
 
+    const submitBtn = f.querySelector('[type=submit]');
+    if (submitBtn) submitBtn.disabled = true;
+
     const now = Date.now();
+    const requestId = 'IDR-' + Math.floor(100000 + Math.random() * 900000);
     const newLead = {
-      id: 'lead-' + now,
+      id: requestId,
       full_name: v('name'),
       company_name: el('pending').checked ? '' : v('company'),
       activity: v('activity'),
@@ -3086,28 +2949,24 @@ function openNewLead(){
       rappel_statut: due ? 'a_faire' : '',
       tentatives: (st === 'noanswer') ? 1 : 0,
       notes: v('note'),
-      history: [{ type: 'created', at: now, by: CURRENT_USER, manual: true }]
-    };
-    if (st !== 'new') {
-      newLead.history.push({ type: 'status', at: now+1, from: 'new', to: st, due: due || undefined, by: CURRENT_USER });
-    }
-    if (v('note')) {
-      newLead.history.push({ type: 'note', at: now+2, text: v('note'), by: CURRENT_USER });
-    }
-
-    leads.unshift(newLead);
-    saveLeads();
-
-    logEvent({
-      lead_id: newLead.id,
-      type: 'creation',
       auteur: CURRENT_USER,
-      note: 'Création manuelle',
-      created_at: newLead.date
-    });
+      manual: true
+    };
+
+    const apiRes = await syncLeadAdd(newLead);
+    if (submitBtn) submitBtn.disabled = false;
+
+    if (!apiRes || !apiRes.ok) {
+      toast(t('tApiErr'));
+      return;
+    }
+
+    const savedId = apiRes.id || newLead.id;
+    newLead.id = savedId;
+
     if (st !== 'new') {
       logEvent({
-        lead_id: newLead.id,
+        lead_id: savedId,
         type: 'changement_statut',
         ancien_statut: 'new',
         nouveau_statut: st,
@@ -3117,21 +2976,25 @@ function openNewLead(){
       });
       if (due) {
         logEvent({
-          lead_id: newLead.id,
+          lead_id: savedId,
           type: 'rappel_programme',
           date_rappel: newLead.date_rappel,
           note: v('note') || '',
           auteur: CURRENT_USER
         });
       }
+    } else if (v('note')) {
+      logEvent({
+        lead_id: savedId,
+        type: 'note',
+        note: v('note'),
+        auteur: CURRENT_USER
+      });
     }
-    closeNewLead();
-    applyStatic();
-    render();
-    toast(t('tCreated', newLead.full_name));
 
-    // Remote sync
-    syncLeadAdd(newLead);
+    closeNewLead();
+    await loadFromDb(true);
+    toast(t('tCreated', newLead.full_name));
 
     // Cross-tab broadcast
     try {
@@ -3151,13 +3014,16 @@ $('#addBtn').onclick = openNewLead;
 /* ================= ANALYTICS ================= */
 const DAY = 24 * H;
 function firstContactAt(l){
-  const e = (l.history || []).filter(h => h.type === 'status').sort((a,b) => a.at - b.at)[0];
-  return e ? e.at : null;
+  const list = events.filter(e => String(e.lead_id) === String(l.id) && (e.type === 'changement_statut' || e.type === 'appel' || e.type === 'whatsapp'))
+    .map(e => new Date(e.created_at).getTime())
+    .filter(ms => !isNaN(ms))
+    .sort((a,b) => a - b);
+  return list.length ? list[0] : null;
 }
 const reached = (l, keys) => {
   const currentKey = statusToKey(l.status);
   if (keys.includes(currentKey)) return true;
-  return (l.history || []).some(h => h.type === 'status' && keys.includes(h.to));
+  return events.some(e => String(e.lead_id) === String(l.id) && e.type === 'changement_statut' && keys.includes(statusToKey(e.nouveau_statut)));
 };
 
 function fmtDur(ms){
@@ -3459,133 +3325,78 @@ function renderSettings(){
   $('#goPixel').onclick = () => document.querySelector('[data-view="pixel"]').click();
 }
 
-function saveSettings() {
+async function saveSettings() {
   appConfig.sheetUrl = $('#settingSheetUrl').value.trim();
-  appConfig.pin = $('#settingPin').value.trim() || 'admin2026';
+  const newPin = $('#settingPin').value.trim() || 'admin2026';
+  appConfig.pin = newPin;
   appConfig.waTemplateAr = $('#settingWaAr').value;
   appConfig.waTemplateFr = $('#settingWaFr').value;
   saveConfig();
+
+  try {
+    await fetch('/api/auth/update-pin', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pin: newPin, username: 'admin' })
+    });
+  } catch (e) {}
+
   toast(t('tCfgSaved'));
   renderSettings();
-  if (appConfig.sheetUrl) syncWithGoogleSheet(true);
 }
 
-/* ================= REMOTE SYNC & OPERATIONS ================= */
+/* ================= REMOTE SYNC & OPERATIONS (PostgreSQL Single Source of Truth) ================= */
 async function syncWithGoogleSheet(silent = false) {
-  if (!appConfig.sheetUrl) {
-    if (!silent) toast(t('stSheetHint'));
-    return;
-  }
-  try {
-    const url = appConfig.sheetUrl + (appConfig.sheetUrl.includes('?') ? '&' : '?') + 'action=get_leads&t=' + Date.now();
-    const res = await fetch(url, { method: 'GET' });
-    const data = await res.json();
-    if (data && data.ok && Array.isArray(data.leads)) {
-      const remoteLeads = deduplicateLeadsArray(data.leads);
-      remoteLeads.forEach(remote => {
-        const local = leads.find(l => isSamePhone(l.phone, remote.phone) || l.id === remote.id);
-        if (local) {
-          if (remote.status) local.status = remote.status;
-          if (remote.notes) local.notes = remote.notes;
-          if (remote.full_name) local.full_name = remote.full_name;
-          if (remote.company_name) local.company_name = remote.company_name;
-          if (remote.activity) local.activity = remote.activity;
-          if (remote.wilaya) local.wilaya = remote.wilaya;
-        } else {
-          leads.unshift({
-            id: remote.id || ('lead-' + Date.now() + '-' + Math.random().toString(36).substr(2,4)),
-            date: remote.date || new Date().toISOString(),
-            full_name: remote.full_name || '',
-            company_name: remote.company_name || '',
-            activity: remote.activity || '',
-            phone: remote.phone || '',
-            email: remote.email || '',
-            wilaya: remote.wilaya || 'Alger',
-            source: remote.source || 'google_sheet',
-            status: remote.status || 'Nouveau',
-            notes: remote.notes || '',
-            history: [{ type: 'created', at: new Date(remote.date || Date.now()).getTime(), by: 'Google Sheets' }],
-            dueAt: null
-          });
-        }
-      });
-      leads = deduplicateLeadsArray(leads);
-      saveLeads();
-      renderAll();
-      if (!silent) toast(lang === 'fr' ? ('Synchronisation réussie (' + leads.length + ' demandes)') : ('تمت المزامنة بنجاح (' + leads.length + ' طلبية)'));
-    }
-  } catch (err) {
-    if (!silent) toast(lang === 'fr' ? 'Échec de connexion à Google Sheets' : 'تعذر الاتصال بـ Google Sheets');
-  }
+  return injectSheetLeadsToRailway(silent);
 }
 
-async function syncWithRailwayDb() {
-  try {
-    const res = await fetch('/api/leads');
-    if (!res.ok) return;
-    const json = await res.json();
-    if (json && json.ok && Array.isArray(json.leads || json.data)) {
-      const arr = json.leads || json.data;
-      arr.forEach(remote => {
-        const local = leads.find(l => isSamePhone(l.phone, remote.phone) || l.id === remote.id);
-        if (local) {
-          if (remote.status) local.status = remote.status;
-          if (remote.notes) local.notes = remote.notes;
-        } else {
-          leads.unshift({
-            id: remote.id,
-            date: remote.created_at || remote.date || new Date().toISOString(),
-            full_name: remote.full_name || '',
-            company_name: remote.company_name || '',
-            activity: remote.activity || '',
-            phone: remote.phone || '',
-            email: remote.email || '',
-            wilaya: remote.wilaya || 'Alger',
-            source: remote.source || 'railway_db',
-            status: remote.status || 'Nouveau',
-            notes: remote.notes || '',
-            history: [{ type: 'created', at: new Date(remote.created_at || Date.now()).getTime(), by: 'Railway DB' }],
-            dueAt: null
-          });
-        }
-      });
-      leads = deduplicateLeadsArray(leads);
-      saveLeads();
-      renderAll();
-    }
-  } catch(e) {}
+async function syncWithRailwayDb(silent = true) {
+  return loadFromDb(silent);
 }
 
 async function syncLeadAdd(lead) {
-  if (!appConfig.sheetUrl) return;
   try {
-    const params = new URLSearchParams({
-      action: 'add_lead',
-      full_name: lead.full_name || lead.name || '',
-      phone: lead.phone || '',
-      email: lead.email || '',
-      wilaya: lead.wilaya || 'Alger',
-      company_name: lead.company_name || lead.company || '',
-      activity: lead.activity || '',
-      service: lead.service || '',
-      amount: lead.amount || '',
-      source: lead.source || 'Dashboard',
-      page: 'Dashboard',
-      status: keyToStoredStatus(statusToKey(lead.status)),
-      notes: lead.notes || ''
-    });
-    fetch(appConfig.sheetUrl, {
+    const res = await fetch('/api/leads', {
       method: 'POST',
-      mode: 'no-cors',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: params
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: lead.id,
+        full_name: lead.full_name || lead.name || '',
+        phone: lead.phone || '',
+        email: lead.email || '',
+        wilaya: lead.wilaya || 'Alger',
+        company_name: lead.company_name || lead.company || '',
+        activity: lead.activity || '',
+        service: lead.service || '',
+        amount: lead.amount || '',
+        source: lead.source || 'direct',
+        page: lead.page || 'Dashboard',
+        status: keyToStoredStatus(statusToKey(lead.status)),
+        notes: lead.notes || '',
+        date_rappel: lead.date_rappel || null,
+        type_rappel: lead.type_rappel || null,
+        rappel_statut: lead.rappel_statut || '',
+        tentatives: lead.tentatives || 0,
+        auteur: lead.auteur || CURRENT_USER,
+        manual: lead.manual !== undefined ? lead.manual : true,
+        skip_capi: Boolean(lead.skip_capi),
+        skip_sheet_forward: Boolean(lead.skip_sheet_forward)
+      })
     });
-  } catch(e) {}
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json || !json.ok) {
+      throw new Error((json && json.error) || ('HTTP ' + res.status));
+    }
+    return json;
+  } catch (e) {
+    console.error('[CRM] syncLeadAdd error:', e.message);
+    return { ok: false, error: e.message };
+  }
 }
 
 async function syncLeadUpdate(lead) {
   try {
-    fetch('/api/leads/' + lead.id, {
+    const res = await fetch('/api/leads/' + encodeURIComponent(lead.id), {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -3596,11 +3407,15 @@ async function syncLeadUpdate(lead) {
         rappel_statut: lead.rappel_statut || '',
         tentatives: lead.tentatives || 0
       })
-    }).catch(() => {});
-  } catch(e) {}
+    });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+  } catch (e) {
+    console.warn('[CRM] PostgreSQL PATCH error:', e.message);
+    toast(t('tApiErr'));
+    return false;
+  }
 
-  if (!appConfig.sheetUrl) return;
-  try {
+  if (appConfig.sheetUrl) {
     fetch(appConfig.sheetUrl, {
       method: 'POST',
       mode: 'no-cors',
@@ -3616,12 +3431,22 @@ async function syncLeadUpdate(lead) {
         tentatives: String(lead.tentatives || 0)
       })
     }).catch(() => {});
-  } catch(e) {}
+  }
+  return true;
 }
 
 async function syncLeadDelete(lead) {
-  if (!appConfig.sheetUrl) return;
   try {
+    const res = await fetch('/api/leads/' + encodeURIComponent(lead.id), {
+      method: 'DELETE'
+    });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+  } catch (e) {
+    console.warn('[CRM] PostgreSQL DELETE error:', e.message);
+    return false;
+  }
+
+  if (appConfig.sheetUrl) {
     fetch(appConfig.sheetUrl, {
       method: 'POST',
       mode: 'no-cors',
@@ -3631,8 +3456,9 @@ async function syncLeadDelete(lead) {
         phone: lead.phone || '',
         id: lead.id || ''
       })
-    });
-  } catch(e) {}
+    }).catch(() => {});
+  }
+  return true;
 }
 
 async function cleanGoogleSheetDuplicates() {
@@ -3648,48 +3474,76 @@ async function cleanGoogleSheetDuplicates() {
         const res = await fetch(url);
         const data = await res.json();
         toast(lang === 'fr' ? ('Nettoyage terminé (' + (data.removed || 0) + ' doublons supprimés)') : ('تم حذف ' + (data.removed || 0) + ' سطر مكرر'));
-        syncWithGoogleSheet(true);
       } catch(e) {
-        syncWithGoogleSheet(true);
+        toast(lang === 'fr' ? 'Impossible de joindre Google Sheets' : 'تعذر الاتصال بـ Google Sheets');
       }
     }
   );
 }
 
-async function injectSheetLeadsToRailway() {
-  const sheetUrl = appConfig.sheetUrl || (window.CONFIG && window.CONFIG.SHEET_URL);
-  if (!sheetUrl) return toast(t('stSheetHint'));
-  toast(lang === 'fr' ? 'Connexion à Railway et injection des données...' : 'جاري الاتصال بخادم ريلواي وحقن الطلبات...');
+async function injectSheetLeadsToRailway(silent = false) {
+  const sheetUrl = appConfig.sheetUrl || '';
+  if (!silent) {
+    toast(lang === 'fr' ? 'Importation Google Sheets → PostgreSQL en cours...' : 'جاري استيراد الطلبات من Google Sheets إلى PostgreSQL...');
+  }
+  const btn = $('#importSheetBtn');
+  if (btn) btn.disabled = true;
   try {
     const res = await fetch('/api/leads/import-sheet', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sheetUrl })
+      body: JSON.stringify(sheetUrl ? { sheetUrl } : {})
     });
     const json = await res.json();
     if (json && json.ok) {
-      toast(lang === 'fr' ? ('Injection réussie : +' + (json.inserted || 0) + ' nouvelles demandes') : ('تم الحقن بنجاح: +' + (json.inserted || 0) + ' طلبية جديدة'));
-      syncWithRailwayDb();
+      if (!silent) {
+        toast(lang === 'fr'
+          ? `Import terminé : +${json.inserted || 0} nouveaux, ${json.updated || 0} mis à jour (${json.total || 0} analysés)`
+          : `تم الاستيراد بنجاح: +${json.inserted || 0} طلب جديد، ${json.updated || 0} محدث (من أصل ${json.total || 0})`);
+      }
+      await loadFromDb(true);
     } else {
-      toast(json.error || 'Erreur Railway');
+      if (!silent) toast((json && json.error) || 'Erreur Railway');
     }
-  } catch(e) {
-    toast('Erreur de connexion à Railway');
+  } catch (e) {
+    if (!silent) toast(t('tApiErr'));
+  } finally {
+    if (btn) btn.disabled = false;
   }
 }
 
 async function pushAllLeadsToSheet() {
   if (!appConfig.sheetUrl) return toast(t('stSheetHint'));
-  if (!leads.length) return toast(lang === 'fr' ? 'Aucune demande locale' : 'لا توجد طلبات محلية');
+  if (!leads.length) return toast(lang === 'fr' ? 'Aucune demande dans PostgreSQL' : 'لا توجد طلبات في قاعدة البيانات');
   confirmAction(
     lang === 'fr' ? 'Synchroniser tout vers Google Sheets ?' : 'مزامنة جميع الطلبات نحو Google Sheets؟',
-    lang === 'fr' ? ('Voulez-vous pousser les ' + leads.length + ' demandes locales vers Google Sheets ?') : ('هل تريد رفع جميع الطلبات (' + leads.length + ') إلى Google Sheets؟'),
+    lang === 'fr' ? ('Voulez-vous pousser les ' + leads.length + ' demandes vers Google Sheets ?') : ('هل تريد رفع جميع الطلبات (' + leads.length + ') إلى Google Sheets؟'),
     lang === 'fr' ? 'Envoyer' : 'رفع ومزامنة',
     async () => {
       toast(lang === 'fr' ? 'Envoi en cours...' : 'جاري الرفع...');
       const rev = [...leads].reverse();
       for (const l of rev) {
-        await syncLeadAdd(l);
+        try {
+          await fetch(appConfig.sheetUrl, {
+            method: 'POST',
+            mode: 'no-cors',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({
+              action: 'add_lead',
+              skip_capi: '1',
+              full_name: l.full_name || '',
+              phone: l.phone || '',
+              email: l.email || '',
+              wilaya: l.wilaya || 'Alger',
+              company_name: l.company_name || '',
+              activity: l.activity || '',
+              source: l.source || 'railway_db',
+              page: l.page || 'Dashboard',
+              status: keyToStoredStatus(statusToKey(l.status)),
+              notes: l.notes || ''
+            })
+          });
+        } catch(e) {}
         await new Promise(r => setTimeout(r, 120));
       }
       toast(lang === 'fr' ? 'Toutes les demandes ont été poussées' : 'تم رفع جميع الطلبات بنجاح');
@@ -3702,12 +3556,15 @@ function clearAllLeads(){
     t('wipeTitle'),
     t('wipeText'),
     t('stWipeBtn'),
-    () => {
-      leads = [];
-      saveLeads();
-      renderAll();
-      toast(lang === 'fr' ? 'Données locales effacées' : 'تم مسح البيانات المحلية');
-      if (appConfig.sheetUrl) syncWithGoogleSheet(true);
+    async () => {
+      try {
+        localStorage.removeItem('idarati_leads_db');
+        localStorage.removeItem('idarati_events_db');
+        localStorage.removeItem('idarati_last_lead_time');
+      } catch(e) {}
+      isDbLoaded = false;
+      await loadFromDb(false);
+      toast(lang === 'fr' ? 'Cache nettoyé et données rechargées depuis PostgreSQL' : 'تم تنظيف الكاش وإعادة التحميل من PostgreSQL');
     }
   );
 }
@@ -3867,14 +3724,18 @@ function importDataJSON(e) {
   const file = e.target.files[0];
   if (!file) return;
   const reader = new FileReader();
-  reader.onload = function(evt) {
+  reader.onload = async function(evt) {
     try {
       const imported = JSON.parse(evt.target.result);
       if (Array.isArray(imported)) {
-        leads = deduplicateLeadsArray(imported);
-        saveLeads();
-        renderAll();
-        toast(lang === 'fr' ? 'Données importées avec succès' : 'تم استيراد البيانات بنجاح');
+        let added = 0;
+        for (const item of imported) {
+          if (!item || !item.full_name || !item.phone) continue;
+          const r = await syncLeadAdd({ ...item, skip_capi: true, skip_sheet_forward: true, manual: true });
+          if (r && r.ok && !r.duplicate) added++;
+        }
+        await loadFromDb(false);
+        toast(lang === 'fr' ? `Données importées dans PostgreSQL (+${added})` : `تم استيراد البيانات إلى PostgreSQL (+${added})`);
       }
     } catch(err) {
       toast(lang === 'fr' ? 'Fichier JSON non valide' : 'الملف غير صالح');
@@ -3912,9 +3773,13 @@ function render(){
 
 /* ================= INITIALIZATION & EVENT LISTENERS ================= */
 function init(){
+  try {
+    localStorage.removeItem('idarati_leads_db');
+    localStorage.removeItem('idarati_events_db');
+  } catch(e) {}
+
   loadConfig();
   checkAuth();
-  loadLeads();
   setTheme(appConfig.theme || 'light');
   applyStatic();
   
@@ -3954,22 +3819,20 @@ function init(){
 
   // Admin menu actions
   document.querySelectorAll('[data-act]').forEach(b => {
-    b.onclick = () => {
+    b.onclick = async () => {
       const act = b.dataset.act;
-      if (act === 'sync') syncWithGoogleSheet();
+      if (act === 'sync') injectSheetLeadsToRailway();
       else if (act === 'csv') exportToCSV();
       else if (act === 'pdf') exportToPDF();
       else if (act === 'dedupe') {
-        const seen = new Set(), before = leads.length;
-        leads = leads.filter(l => {
-          const k = ((l.full_name || l.name || '') + '|' + (l.company_name || l.company || '')).trim().toLowerCase();
-          if (seen.has(k)) return false;
-          seen.add(k);
-          return true;
-        });
-        saveLeads();
-        toast(t('tDedupe', before - leads.length));
-        render();
+        try {
+          const res = await fetch('/api/leads/dedupe', { method: 'POST' });
+          const json = await res.json();
+          toast(t('tDedupe', (json && json.removed) || 0));
+          await loadFromDb(true);
+        } catch(e) {
+          toast(t('tApiErr'));
+        }
       }
       else if (act === 'relay') injectSheetLeadsToRailway();
     };
@@ -3980,11 +3843,10 @@ function init(){
   if ($('#langBtn')) $('#langBtn').onclick = toggleLang;
   if ($('#adminToggle')) $('#adminToggle').onclick = () => setAdmin(!$('#adminPanel').classList.contains('open'));
 
-  // Cross-tab & Real-time Sync
+  // Cross-tab & Real-time Sync via PostgreSQL
   window.addEventListener('storage', e => {
-    if (e.key === LEADS_KEY || e.key === 'idarati_last_lead_time') {
-      loadLeads();
-      render();
+    if (e.key === 'idarati_last_lead_time') {
+      loadFromDb(true);
       playNotificationSound();
     }
   });
@@ -3993,8 +3855,7 @@ function init(){
     if (window.BroadcastChannel) {
       new BroadcastChannel('idarati_leads_channel').onmessage = ev => {
         if (ev.data && ev.data.type === 'new_lead') {
-          loadLeads();
-          render();
+          loadFromDb(true);
           playNotificationSound();
           toast(lang === 'fr' ? ('Nouvelle demande : ' + (ev.data.name || '')) : ('وصل طلب جديد: ' + (ev.data.name || '')));
         }
@@ -4002,13 +3863,15 @@ function init(){
     }
   } catch(e) {}
 
-  // Background multi-device sync
-  syncWithRailwayDb();
-  if (appConfig.sheetUrl) syncWithGoogleSheet(true);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) loadFromDb(true);
+  });
+
+  // Real-time PostgreSQL Single Source of Truth polling (every 15s)
+  loadFromDb(false);
   setInterval(() => {
-    syncWithRailwayDb();
-    if (appConfig.sheetUrl) syncWithGoogleSheet(true);
-  }, 25000);
+    loadFromDb(true);
+  }, 15000);
 
   render();
 }
