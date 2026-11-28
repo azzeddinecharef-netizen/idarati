@@ -1459,6 +1459,15 @@ async function syncEventAdd(ev) {
       body: JSON.stringify(ev)
     });
     if (!res.ok) throw new Error('HTTP ' + res.status);
+    const json = await res.json().catch(() => null);
+    if (json && json.ok && json.data && json.data.created_at) {
+      ev.created_at = json.data.created_at;
+      if (String(openId) === String(ev.lead_id) && $('#drawer').classList.contains('open')) {
+        const l = leads.find(x => String(x.id) === String(openId));
+        const hLine = $('#drawer .timeline');
+        if (l && hLine) hLine.innerHTML = historyHTML(l);
+      }
+    }
   } catch (e) {
     console.warn('[CRM] Failed to persist event to PostgreSQL:', e.message);
     toast(t('tApiErr'));
@@ -3534,26 +3543,49 @@ async function uploadLocalLeadsToPostgres() {
   try {
     ++dbFetchSeq;
     lastMutationAt = Date.now();
-    const mapped = [...localLeads].reverse().map(item => ({
-      id: item.id,
-      date: item.date || item.created_at || item.createdAt || new Date().toISOString(),
-      full_name: (item.full_name || item.name || '').trim(),
-      company_name: (item.company_name || item.company || '').trim(),
-      activity: (item.activity || '').trim(),
-      phone: (item.phone || '').trim(),
-      email: (item.email || '').trim(),
-      wilaya: item.wilaya || 'Alger',
-      lang: item.lang || 'ar',
-      source: item.source || 'local_sync',
-      page: item.page || 'Dashboard',
-      status: keyToStoredStatus(statusToKey(item.status)),
-      notes: (item.notes || '').trim(),
-      date_rappel: item.date_rappel || (item.dueAt ? new Date(item.dueAt).toISOString() : null),
-      type_rappel: item.type_rappel || null,
-      rappel_statut: item.rappel_statut || '',
-      tentatives: Number(item.tentatives || 0),
-      auteur: CURRENT_USER
-    }));
+    const mapped = [...localLeads].reverse().map(item => {
+      const leadEvs = [];
+      if (Array.isArray(item.history)) {
+        item.history.forEach(h => {
+          if (!h) return;
+          leadEvs.push({
+            type: h.type || 'note',
+            from: h.from || '',
+            to: h.to || '',
+            text: h.text || h.note || '',
+            due: h.due || null,
+            by: h.by || CURRENT_USER,
+            at: h.at || h.created_at || null
+          });
+        });
+      }
+      localEvents.forEach(ev => {
+        if (ev && String(ev.lead_id) === String(item.id)) {
+          leadEvs.push(ev);
+        }
+      });
+      return {
+        id: item.id,
+        date: item.date || item.created_at || item.createdAt || '',
+        full_name: (item.full_name || item.name || '').trim(),
+        company_name: (item.company_name || item.company || '').trim(),
+        activity: (item.activity || '').trim(),
+        phone: (item.phone || '').trim(),
+        email: (item.email || '').trim(),
+        wilaya: item.wilaya || 'Alger',
+        lang: item.lang || 'ar',
+        source: item.source || 'local_sync',
+        page: item.page || 'Dashboard',
+        status: keyToStoredStatus(statusToKey(item.status)),
+        notes: (item.notes || '').trim(),
+        date_rappel: item.date_rappel || (item.dueAt ? new Date(item.dueAt).toISOString() : null),
+        type_rappel: item.type_rappel || null,
+        rappel_statut: item.rappel_statut || '',
+        tentatives: Number(item.tentatives || 0),
+        auteur: CURRENT_USER,
+        events: leadEvs
+      };
+    });
 
     const res = await fetch('/api/leads/import-batch', {
       method: 'POST',
@@ -3562,16 +3594,6 @@ async function uploadLocalLeadsToPostgres() {
     });
     const json = await res.json();
     if (json && json.ok) {
-      if (localEvents.length) {
-        for (const ev of localEvents) {
-          if (!ev || ev.type === 'creation') continue;
-          await fetch('/api/events', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(ev)
-          }).catch(() => {});
-        }
-      }
       try {
         localStorage.removeItem('idarati_leads_db');
         localStorage.removeItem('idarati_events_db');
@@ -3799,6 +3821,16 @@ function parseFlexibleSheetDate(val, dayFirst = true) {
   const s = normalizeSheetDateString(val);
   if (!s) return null;
 
+  // 0) Google Sheets / Excel numeric serial date (e.g. 46318.6555 in Africa/Algiers UTC+1)
+  if (/^\d{5}(?:\.\d+)?$/.test(s)) {
+    const serial = Number(s);
+    if (serial >= 40000 && serial <= 65000) {
+      const utcMs = Math.round((serial - 25569) * 86400 * 1000) - 3600000;
+      const dSer = new Date(utcMs);
+      if (!isNaN(dSer.getTime())) return dSer.toISOString();
+    }
+  }
+
   // 1) ISO or YYYY-MM-DD / YYYY/MM/DD with optional HH:MM(:SS) and Z/offset or local Algiers
   const isoLike = s.match(/^(\d{4})[\/\-\.](\d{1,2})[\/\-\.](\d{1,2})(?:[T\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?(?:\.\d+)?(Z|[+-]\d{2}:?\d{2})?/i);
   if (isoLike) {
@@ -3853,6 +3885,25 @@ function parseFlexibleSheetDate(val, dayFirst = true) {
     }
   }
 
+  // 3b) Month-first named dates ("Oct 23, 2026 3:44:05 PM")
+  const moFirstMatch = normMoStr.match(/\b([a-z]{3,9})\.?[\s\-]+(\d{1,2}),?[\s\-]+(\d{2,4})(?:[,\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
+  if (moFirstMatch) {
+    const key4 = moFirstMatch[1].slice(0, 4), key3 = moFirstMatch[1].slice(0, 3);
+    const mo = monthsFr[key4] || monthsFr[key3];
+    if (mo) {
+      const yr = moFirstMatch[3].length === 2 ? Number('20' + moFirstMatch[3]) : Number(moFirstMatch[3]);
+      const day = Number(moFirstMatch[2]);
+      let hr = moFirstMatch[4] !== undefined ? Number(moFirstMatch[4]) : 12;
+      const min = moFirstMatch[5] !== undefined ? Number(moFirstMatch[5]) : 0;
+      const sec = moFirstMatch[6] !== undefined ? Number(moFirstMatch[6]) : 0;
+      if (/pm|م/i.test(s) && hr < 12) hr += 12;
+      if (/am|ص/i.test(s) && hr === 12) hr = 0;
+      if (day >= 1 && day <= 31) {
+        return new Date(Date.UTC(yr, mo - 1, day, hr - 1, min, sec)).toISOString();
+      }
+    }
+  }
+
   // 4) Fallback Date.parse ONLY if string clearly contains a 4-digit year
   if (/\d{4}/.test(s)) {
     const d1 = new Date(s);
@@ -3894,7 +3945,7 @@ function mapCsvRowsToLeads(rows) {
       if (!sampleBadDate) sampleBadDate = rawDateStr;
     }
     return {
-      date: parsedIso || new Date(Date.now() - idx * 1000).toISOString(),
+      date: parsedIso || '',
       full_name: String(r[cName] || '').trim(),
       company_name: String(r[cCompany] || '').trim(),
       activity: String(r[cActivity] || '').trim(),
@@ -3925,11 +3976,11 @@ async function importSheetCSV(e) {
   }
   if (badDates > 0) {
     toast(lang === 'fr'
-      ? `Attention : ${badDates} date(s) non reconnue(s) (ex: "${sampleBadDate}")`
-      : `تنبيه: ${badDates} تاريخ لم يُتعرف على صيغته (مثال: "${sampleBadDate}")`, 5500);
-  } else {
-    toast(lang === 'fr' ? `Importation de ${items.length} demandes CSV vers PostgreSQL...` : `جاري استيراد ${items.length} طلب من CSV إلى PostgreSQL...`);
+      ? `Import annulé : ${badDates} date(s) non reconnue(s) (ex: "${sampleBadDate}") — aucune fausse date enregistrée.`
+      : `تم إلغاء الاستيراد: يوجد ${badDates} تاريخ غير معروف (مثال: "${sampleBadDate}") حتى لا تُحفظ تواريخ خاطئة.`, 6500);
+    return;
   }
+  toast(lang === 'fr' ? `Importation de ${items.length} demandes CSV vers PostgreSQL...` : `جاري استيراد ${items.length} طلب من CSV إلى PostgreSQL...`);
   try {
     ++dbFetchSeq;
     lastMutationAt = Date.now();
@@ -3970,10 +4021,14 @@ function importDataJSON(e) {
     try {
       const imported = JSON.parse(evt.target.result);
       if (Array.isArray(imported)) {
+        const normalizedJsonLeads = imported.map(item => ({
+          ...item,
+          events: Array.isArray(item.events) ? item.events : (Array.isArray(item.history) ? item.history : undefined)
+        }));
         const res = await fetch('/api/leads/import-batch', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ leads: imported, defaultSource: 'json_import', auteur: CURRENT_USER })
+          body: JSON.stringify({ leads: normalizedJsonLeads, defaultSource: 'json_import', auteur: CURRENT_USER })
         });
         const json = await res.json();
         await loadFromDb(false);

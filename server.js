@@ -462,11 +462,15 @@ async function upsertLeadsBatch(items, { defaultSource = 'import', auteurLabel =
       ? rawId
       : ('lead-imp-' + pKey.slice(-9) + '-' + crypto.randomBytes(2).toString('hex'));
 
+    let hasExplicitDate = false;
     let createdAt = new Date().toISOString();
     const rawDate = item.created_at || item.date || item.createdAt;
     if (rawDate) {
       const parsedDate = new Date(rawDate);
-      if (!isNaN(parsedDate.getTime())) createdAt = parsedDate.toISOString();
+      if (!isNaN(parsedDate.getTime())) {
+        createdAt = parsedDate.toISOString();
+        hasExplicitDate = true;
+      }
     }
 
     const rowStatus = String(item.status || 'Nouveau').trim() || 'Nouveau';
@@ -507,8 +511,8 @@ async function upsertLeadsBatch(items, { defaultSource = 'import', auteurLabel =
         let newTentatives = existing.tentatives || 0;
         let repairedDate = false;
 
-        // Non-destructive date repair: if CSV brings an explicit older date OR replaces broken 2026-11-28 fallback date
-        if (rawDate) {
+        // Non-destructive date repair: only update created_at when import supplies an explicit valid timestamp
+        if (hasExplicitDate) {
           const parsedNew = new Date(createdAt).getTime();
           const existingTs = new Date(existing.created_at || 0).getTime();
           const existingIso = isNaN(existingTs) ? '' : new Date(existingTs).toISOString();
@@ -571,6 +575,9 @@ async function upsertLeadsBatch(items, { defaultSource = 'import', auteurLabel =
         } else {
           skipped++;
         }
+        if (Array.isArray(item.events) && item.events.length) {
+          await mergeHistoricalEventsForLead(existing.id, item.events);
+        }
       } else {
         await pool.query(
           `INSERT INTO leads (
@@ -590,6 +597,9 @@ async function upsertLeadsBatch(items, { defaultSource = 'import', auteurLabel =
            ON CONFLICT (id) DO NOTHING`,
           ['ev-init-' + leadId, leadId, rowStatus, rowNotes || `Importé (${auteurLabel})`, String(item.auteur || auteurLabel), createdAt]
         );
+        if (Array.isArray(item.events) && item.events.length) {
+          await mergeHistoricalEventsForLead(leadId, item.events);
+        }
         inserted++;
       }
     } else {
@@ -598,7 +608,7 @@ async function upsertLeadsBatch(items, { defaultSource = 'import', auteurLabel =
       if (existing) {
         let fbUpdated = false;
         let fbDateRepaired = false;
-        if (rawDate) {
+        if (hasExplicitDate) {
           const parsedNew = new Date(createdAt).getTime();
           const existingTs = new Date(existing.created_at || 0).getTime();
           const existingIso = isNaN(existingTs) ? '' : new Date(existingTs).toISOString();
@@ -642,6 +652,9 @@ async function upsertLeadsBatch(items, { defaultSource = 'import', auteurLabel =
         } else {
           skipped++;
         }
+        if (Array.isArray(item.events) && item.events.length) {
+          await mergeHistoricalEventsForLead(existing.id, item.events);
+        }
       } else {
         fallbackLeads.push({
           id: leadId, created_at: createdAt, full_name: fullName, company_name: rowCompany,
@@ -661,11 +674,98 @@ async function upsertLeadsBatch(items, { defaultSource = 'import', auteurLabel =
           });
           writeFallbackEvents(fallbackEvents);
         }
+        if (Array.isArray(item.events) && item.events.length) {
+          await mergeHistoricalEventsForLead(leadId, item.events);
+        }
       }
     }
   }
 
   return { ok: true, total: list.length, inserted, updated, skipped };
+}
+
+/**
+ * Merge historical events (e.g. from localStorage or JSON backup) onto a target lead_id cleanly.
+ */
+async function mergeHistoricalEventsForLead(targetLeadId, rawEvents) {
+  if (!Array.isArray(rawEvents) || !rawEvents.length || !targetLeadId) return 0;
+  let addedCount = 0;
+
+  const normalizeEv = (raw) => {
+    if (!raw || typeof raw !== 'object') return null;
+    const rawType = String(raw.type || '').trim();
+    const type = rawType === 'created' ? 'creation' : (rawType === 'status' ? 'changement_statut' : rawType);
+    if (!type || type === 'creation') return null;
+    const tsRaw = raw.created_at || raw.at;
+    const parsed = tsRaw ? new Date(tsRaw) : null;
+    if (!parsed || isNaN(parsed.getTime())) return null;
+    const rawNote = String(raw.note ?? raw.text ?? '').trim();
+    const cleanNote = sanitizeNoteSegments(rawNote).join(' | ');
+    if (type === 'note' && !cleanNote) return null;
+    return {
+      id: String(raw.id || ('ev-imp-' + Date.now() + '-' + crypto.randomBytes(3).toString('hex'))),
+      lead_id: String(targetLeadId),
+      type,
+      ancien_statut: String(raw.ancien_statut ?? raw.from ?? ''),
+      nouveau_statut: String(raw.nouveau_statut ?? raw.to ?? ''),
+      note: cleanNote,
+      date_rappel: raw.date_rappel || (raw.due ? new Date(raw.due).toISOString() : ''),
+      auteur: String(raw.auteur || raw.by || 'Admin'),
+      created_at: parsed.toISOString()
+    };
+  };
+
+  if (pool) {
+    const existingRes = await pool.query(
+      'SELECT id, type, ancien_statut, nouveau_statut, note, created_at FROM events WHERE lead_id = $1',
+      [targetLeadId]
+    );
+    const existingList = existingRes.rows;
+    for (const raw of rawEvents) {
+      const ev = normalizeEv(raw);
+      if (!ev) continue;
+      const evTs = new Date(ev.created_at).getTime();
+      const dup = existingList.some(ex =>
+        ex.type === ev.type &&
+        String(ex.note || '').trim() === ev.note &&
+        String(ex.ancien_statut || '') === ev.ancien_statut &&
+        String(ex.nouveau_statut || '') === ev.nouveau_statut &&
+        Math.abs(new Date(ex.created_at || 0).getTime() - evTs) <= 5000
+      );
+      if (dup) continue;
+      await pool.query(
+        `INSERT INTO events (id, lead_id, type, ancien_statut, nouveau_statut, note, date_rappel, auteur, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+         ON CONFLICT (id) DO NOTHING`,
+        [ev.id, ev.lead_id, ev.type, ev.ancien_statut, ev.nouveau_statut, ev.note, ev.date_rappel, ev.auteur, ev.created_at]
+      );
+      existingList.push(ev);
+      addedCount++;
+    }
+  } else {
+    const fallbackEvents = readFallbackEvents();
+    const existingList = fallbackEvents.filter(e => String(e.lead_id) === String(targetLeadId));
+    for (const raw of rawEvents) {
+      const ev = normalizeEv(raw);
+      if (!ev) continue;
+      const evTs = new Date(ev.created_at).getTime();
+      const dup = existingList.some(ex =>
+        ex.id === ev.id || (
+          ex.type === ev.type &&
+          String(ex.note || '').trim() === ev.note &&
+          String(ex.ancien_statut || '') === ev.ancien_statut &&
+          String(ex.nouveau_statut || '') === ev.nouveau_statut &&
+          Math.abs(new Date(ex.created_at || 0).getTime() - evTs) <= 5000
+        )
+      );
+      if (dup) continue;
+      fallbackEvents.push(ev);
+      existingList.push(ev);
+      addedCount++;
+    }
+    if (addedCount > 0) writeFallbackEvents(fallbackEvents);
+  }
+  return addedCount;
 }
 
 // Helper: Read/Write JSON fallbacks (used only if DATABASE_URL is absent)
@@ -999,14 +1099,19 @@ app.post(['/api/leads', '/api/orders', '/api/submit'], async (req, res) => {
     const clientIp = req.headers['x-forwarded-for'] || req.socket.remoteAddress || '';
     const userAgent = body.userAgent || body.user_agent || req.headers['user-agent'] || '';
     const sourceVal = String(body.source || 'landing').trim();
+    const isManualSource = ['direct', 'Dashboard', 'phone', 'walkin', 'referral', 'local_sync', 'csv_import'].includes(sourceVal) || Boolean(body.manual);
     const createdBy = String(body.auteur || (sourceVal === 'direct' || sourceVal === 'Dashboard' ? 'Admin' : 'Landing page')).trim();
     const initialStatus = String(body.status || 'Nouveau').trim();
     const tentativesVal = Number.isFinite(Number(body.tentatives)) ? parseInt(body.tentatives, 10) : (initialStatus === 'Pas de réponse' ? 1 : 0);
 
+    // Public landing submissions always get strict authoritative server UTC timestamp; manual/historical imports keep explicit timestamp
+    const explicitTs = (isManualSource || body.historical) && (body.created_at || body.date) ? new Date(body.created_at || body.date) : null;
+    const strictCreatedAt = (explicitTs && !isNaN(explicitTs.getTime())) ? explicitTs.toISOString() : new Date().toISOString();
+
     const newLead = {
       id: leadId,
       event_id: eventId,
-      created_at: body.created_at || body.date || new Date().toISOString(),
+      created_at: strictCreatedAt,
       full_name: fullName,
       company_name: String(body.company_name || body.company || '').trim(),
       activity: String(body.activity || '').trim(),
@@ -1061,14 +1166,13 @@ app.post(['/api/leads', '/api/orders', '/api/submit'], async (req, res) => {
           savedRow = existing;
         }
 
-        const isManualReq = ['direct', 'Dashboard', 'phone', 'walkin', 'referral', 'local_sync', 'csv_import'].includes(sourceVal) || Boolean(body.manual);
         if (noteAddedToLog) {
           await pool.query(
             `INSERT INTO events (id, lead_id, type, ancien_statut, nouveau_statut, note, date_rappel, auteur, created_at)
              VALUES ($1, $2, 'note', '', '', $3, '', $4, CURRENT_TIMESTAMP)`,
             ['ev-dup-' + Date.now() + '-' + crypto.randomBytes(3).toString('hex'), existing.id, noteAddedToLog, createdBy]
           );
-        } else if (!isManualReq) {
+        } else if (!isManualSource) {
           // Only record a quiet landing re-submission event if no identical note was created in the last 60s
           const recentDup = await pool.query(
             `SELECT id FROM events WHERE lead_id = $1 AND type = 'note' AND note = 'Nouvelle soumission avec le même numéro' AND created_at > CURRENT_TIMESTAMP - INTERVAL '60 seconds' LIMIT 1`,
@@ -1165,7 +1269,6 @@ app.post(['/api/leads', '/api/orders', '/api/submit'], async (req, res) => {
     }
 
     // 2) Dispatch Meta CAPI asynchronously (no Google Sheets forwarding so deleted leads never resurrect)
-    const isManualSource = ['direct', 'Dashboard', 'phone', 'walkin', 'referral', 'local_sync', 'csv_import'].includes(sourceVal) || Boolean(body.manual);
     if (!body.skip_capi && !isManualSource) {
       void dispatchMetaCapi({ ...newLead, id: savedLeadId }).catch(err =>
         console.warn('[Meta CAPI] Unhandled async error:', err.message)
@@ -1294,6 +1397,8 @@ app.get('/api/events', async (req, res) => {
 app.post('/api/events', async (req, res) => {
   try {
     const b = req.body || {};
+    const histDate = (b.historical === true && b.created_at) ? new Date(b.created_at) : null;
+    const strictEvTs = (histDate && !isNaN(histDate.getTime())) ? histDate.toISOString() : new Date().toISOString();
     const ev = {
       id: b.id || ('ev_' + Date.now() + '_' + crypto.randomBytes(3).toString('hex')),
       lead_id: String(b.lead_id || ''),
@@ -1303,7 +1408,7 @@ app.post('/api/events', async (req, res) => {
       note: String(b.note || ''),
       date_rappel: String(b.date_rappel || ''),
       auteur: String(b.auteur || 'Admin'),
-      created_at: b.created_at || new Date().toISOString()
+      created_at: strictEvTs
     };
 
     if (!ev.lead_id) {
