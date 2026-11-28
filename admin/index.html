@@ -111,7 +111,7 @@
   .presets button:hover{color:var(--text)}
   .presets button.on{background:var(--accent-soft);color:var(--accent-text);font-weight:700}
   body.view-analytics .table-only{display:none !important}
-  body.view-admin .filters, body.view-admin #kpis, body.view-admin #funnel, body.view-admin #addBtn, body.view-admin #importSheetBtn, body.view-admin #uploadLocalBtn{display:none !important}
+  body.view-admin .filters, body.view-admin #kpis, body.view-admin #funnel, body.view-admin #addBtn, body.view-admin #importSheetBtn, body.view-admin #uploadLocalBtn, body.view-admin #importCsvBtn{display:none !important}
 
   /* ---------- Admin pages ---------- */
   .adm{max-width:960px;width:100%;margin:18px auto 0;display:flex;flex-direction:column;gap:14px}
@@ -610,9 +610,10 @@
         <h1 data-t="title"></h1>
         <p data-t="subtitle"></p>
       </div>
-      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
         <span class="px-status" id="dbStatusBadge" title="PostgreSQL"><i style="width:7px;height:7px;border-radius:50%;background:currentColor"></i><span id="dbStatusText">PostgreSQL...</span></span>
         <button class="btn-line" id="uploadLocalBtn" type="button" onclick="uploadLocalLeadsToPostgres()"><svg class="i sm"><use href="#i-upload"/></svg><span data-t="uploadLocalBtn"></span><span class="pill-count" id="localUploadCount" style="display:none;margin-inline-start:4px"></span></button>
+        <label class="btn-line" id="importCsvBtn"><svg class="i sm"><use href="#i-download"/></svg><span data-t="importCsvBtn"></span><input type="file" accept=".csv,.tsv,.txt" onchange="importSheetCSV(event)" hidden></label>
         <button class="btn-line" id="importSheetBtn" type="button" onclick="injectSheetLeadsToRailway()"><svg class="i sm"><use href="#i-bolt"/></svg><span data-t="importSheetBtn"></span></button>
         <button class="btn-primary" id="addBtn"><svg class="i sm"><use href="#i-plus"/></svg><span data-t="newLead"></span></button>
       </div>
@@ -780,7 +781,7 @@ const I18N = {
     tCall:'إعادة اتصال', tMeet:'موعد', remaining:'متبقي', overdue:'متأخر', today:'اليوم', tomorrow:'غداً', dayShort:'يوم',
     schedCallTitle:n=>`متى نعيد الاتصال بـ ${n}؟`, schedMeetTitle:n=>`تحديد موعد مع ${n}`, schedText:'اختر وقتاً سريعاً أو حدّد التاريخ والساعة بدقة.',
     q1h:'بعد ساعة', q3h:'بعد 3 ساعات', qEve:'اليوم 17:00', qTonight18:'اليوم 18:00', qTom:'غداً 10:00', qTom10:'غداً 10:00', qAfter:'بعد غد 10:00', q2d:'بعد يومين 10:00', schedNotePh:'ملاحظة (اختياري)', save:'حفظ الموعد',
-    importSheetBtn:'مزامنة الطلبات من Google Sheets', uploadLocalBtn:'رفع/مزامنة الطلبات المحلية', dbConnected:'PostgreSQL متصل', dbFallback:'وضع JSON محلي', dbOffline:'انقطع الاتصال بالخادم', tApiErr:'خطأ في الاتصال بقاعدة البيانات', emptyDb:'لا توجد طلبات حالياً في PostgreSQL. يمكنك مزامنة الطلبات من Google Sheets أو رفع الطلبات المحلية.',
+    importSheetBtn:'مزامنة الطلبات من Google Sheets', importCsvBtn:'استيراد CSV من Sheets', uploadLocalBtn:'رفع/مزامنة الطلبات المحلية', dbConnected:'PostgreSQL متصل', dbFallback:'وضع JSON محلي', dbOffline:'انقطع الاتصال بالخادم', tApiErr:'خطأ في الاتصال بقاعدة البيانات', emptyDb:'لا توجد طلبات حالياً في PostgreSQL. يمكنك مزامنة الطلبات من Google Sheets أو استيراد ملف CSV أو رفع الطلبات المحلية.',
     dueLbl:'الموعد القادم', edit:'تعديل', evResched:'تعديل الموعد', tScheduled:(n,d)=>`موعد ${n}: ${d}`,
     evCreationSheet:'تم استيراد الطلب من Google Sheets', evRappelProg:d=>`موعد اتصال: ${d}`, evRappelDone:'تم إنجاز الموعد', evAppel:'اتصال هاتفي', evWhatsapp:'رسالة WhatsApp', evSuppr:'حذف الطلب',
     secLate:'فات موعدها', secToday:'اليوم', secNew24:'جديدة لم تُعالج > 24 سا', secNoAnswer:'لم يرد — بانتظار إعادة الاتصال',
@@ -817,7 +818,7 @@ const I18N = {
     stPin:'الأمان', stPinDesc:'كلمة المرور المطلوبة للدخول إلى لوحة التحكم', stPinLbl:'كلمة مرور لوحة التحكم (Admin PIN)',
     stWa:'قوالب رسائل WhatsApp', stWaDesc:'الرسالة التلقائية المرسلة للعميل', stWaAr:'قالب رسالة الواتساب التلقائية (بالعربية)', stWaFr:'قالب رسالة الواتساب التلقائية (بالفرنسية)',
     stPixel:'إعدادات فيسبوك بكسل (Meta Pixel)', stPixelDesc:'الانتقال لضبط Pixel ID و Access Token',
-    stBackup:'النسخ الاحتياطي ونقل البيانات', stExport:'تصدير نسخة JSON', stImport:'استيراد نسخة', chooseFile:'اختيار ملف', run:'تنفيذ',
+    stBackup:'النسخ الاحتياطي ونقل البيانات', stExport:'تصدير نسخة JSON', stImport:'استيراد نسخة JSON أو CSV (Google Sheets)', chooseFile:'اختيار ملف', run:'تنفيذ',
     stPush:'رفع ومزامنة جميع الطلبات الحالية إلى Google Sheets', stDedupe:'تنظيف وحذف جميع التكرارات من Google Sheets', stInject:'حقن طلبيات Google Sheets إلى قاعدة بيانات ريلواي (بدون تكرار)',
     stDanger:'إفراغ الذاكرة المؤقتة وتحديث البيانات', stWipe:'حذف الكاش المحلي وإعادة التحميل من قاعدة بيانات PostgreSQL', stWipeBtn:'تحديث', wipeTitle:'إفراغ الكاش المحلي؟', wipeText:'سيتم حذف البيانات المؤقتة من المتصفح وإعادة جلب كل الطلبات والأحداث مباشرة من PostgreSQL.',
     stSave:'حفظ الإعدادات', tCfgSaved:'تم حفظ الإعدادات', tImported:n=>`تم اختيار الملف: ${n}`
@@ -853,7 +854,7 @@ const I18N = {
     tCall:'Rappel', tMeet:'Rendez-vous', remaining:'Restant', overdue:'En retard', today:'Aujourd’hui', tomorrow:'Demain', dayShort:'j',
     schedCallTitle:n=>`Quand rappeler ${n} ?`, schedMeetTitle:n=>`Fixer un RDV avec ${n}`, schedText:'Choisissez un créneau rapide ou une date précise.',
     q1h:'Dans 1 h', q3h:'Dans 3 h', qEve:'Aujourd’hui 17:00', qTonight18:'Ce soir 18h', qTom:'Demain 10:00', qTom10:'Demain 10:00', qAfter:'Après-demain 10:00', q2d:'Dans 2 jours', schedNotePh:'Note (facultatif)', save:'Enregistrer',
-    importSheetBtn:'Synchroniser Google Sheets', uploadLocalBtn:'Envoyer les demandes locales', dbConnected:'PostgreSQL connecté', dbFallback:'Mode JSON local', dbOffline:'Serveur hors ligne', tApiErr:'Erreur de synchronisation avec PostgreSQL', emptyDb:'Aucune demande dans PostgreSQL pour le moment. Synchronisez Google Sheets ou envoyez vos demandes locales.',
+    importSheetBtn:'Synchroniser Google Sheets', importCsvBtn:'Importer CSV (Sheets)', uploadLocalBtn:'Envoyer les demandes locales', dbConnected:'PostgreSQL connecté', dbFallback:'Mode JSON local', dbOffline:'Serveur hors ligne', tApiErr:'Erreur de synchronisation avec PostgreSQL', emptyDb:'Aucune demande dans PostgreSQL pour le moment. Synchronisez Google Sheets, importez un CSV ou envoyez vos demandes locales.',
     dueLbl:'Prochain rendez-vous', edit:'Modifier', evResched:'RDV modifié', tScheduled:(n,d)=>`RDV ${n} : ${d}`,
     evCreationSheet:'Demande importée depuis Google Sheets', evRappelProg:d=>`Rappel programmé : ${d}`, evRappelDone:'Rappel effectué', evAppel:'Appel téléphonique', evWhatsapp:'Message WhatsApp', evSuppr:'Demande supprimée',
     secLate:'En retard', secToday:'Aujourd’hui', secNew24:'Nouveaux non traités > 24 h', secNoAnswer:'Pas de réponse à relancer',
@@ -890,7 +891,7 @@ const I18N = {
     stPin:'Sécurité', stPinDesc:'Mot de passe requis pour accéder au tableau de bord', stPinLbl:'Mot de passe du tableau de bord (Admin PIN)',
     stWa:'Modèles de messages WhatsApp', stWaDesc:'Message automatique envoyé au client', stWaAr:'Modèle WhatsApp automatique (arabe)', stWaFr:'Modèle WhatsApp automatique (français)',
     stPixel:'Paramètres Meta Pixel', stPixelDesc:'Configurer le Pixel ID et l’Access Token',
-    stBackup:'Sauvegarde & transfert des données', stExport:'Exporter une sauvegarde JSON', stImport:'Importer une sauvegarde', chooseFile:'Choisir un fichier', run:'Lancer',
+    stBackup:'Sauvegarde & transfert des données', stExport:'Exporter une sauvegarde JSON', stImport:'Importer JSON ou CSV (Google Sheets)', chooseFile:'Choisir un fichier', run:'Lancer',
     stPush:'Envoyer et synchroniser toutes les demandes vers Google Sheets', stDedupe:'Nettoyer et supprimer les doublons dans Google Sheets', stInject:'Injecter les demandes Google Sheets dans la base Railway (sans doublons)',
     stDanger:'Nettoyage du cache navigateur', stWipe:'Purger le cache local et recharger directement depuis PostgreSQL', stWipeBtn:'Rafraîchir', wipeTitle:'Purger le cache navigateur ?', wipeText:'Le cache local du navigateur sera nettoyé puis les demandes seront rechargées en temps réel depuis PostgreSQL.',
     stSave:'Enregistrer les paramètres', tCfgSaved:'Paramètres enregistrés', tImported:n=>`Fichier sélectionné : ${n}`
@@ -3303,7 +3304,7 @@ function renderSettings(){
       ${admHead('database', t('stBackup'), '')}
       <div class="act-list">
         <div class="act-row"><span>${t('stExport')}</span><button class="btn-line" onclick="exportDataJSON()">${ico('download')}JSON</button></div>
-        <div class="act-row"><span>${t('stImport')}</span><label class="btn-line">${ico('upload')}${t('chooseFile')}<input type="file" accept=".json" onchange="importDataJSON(event)" hidden></label></div>
+        <div class="act-row"><span>${t('stImport')}</span><label class="btn-line">${ico('upload')}${t('chooseFile')}<input type="file" accept=".json,.csv,.tsv" onchange="importDataFile(event)" hidden></label></div>
         <div class="act-row"><span>${t('stPush')}</span><button class="btn-line" id="btnPushAllLeads" onclick="pushAllLeadsToSheet()">${ico('refresh')}${t('run')}</button></div>
         <div class="act-row"><span>${t('stDedupe')}</span><button class="btn-line" id="btnCleanSheetDuplicates" onclick="cleanGoogleSheetDuplicates()">${ico('layers')}${t('run')}</button></div>
         <div class="act-row"><span>${t('stInject')}</span><button class="btn-line" id="btnInjectSheetToRailway" onclick="injectSheetLeadsToRailway()">${ico('bolt')}${t('run')}</button></div>
@@ -3875,6 +3876,122 @@ function exportDataJSON() {
   toast(lang === 'fr' ? 'Sauvegarde JSON exportée' : 'تم تصدير نسخة JSON');
 }
 
+function parseDelimitedText(text) {
+  const cleanText = String(text || '').replace(/^\uFEFF/, '');
+  const firstLine = cleanText.split(/\r?\n/)[0] || '';
+  const delim = (firstLine.split(';').length > firstLine.split(',').length) ? ';' : ',';
+  const rows = [];
+  let row = [], cell = '', inQuotes = false;
+  for (let i = 0; i < cleanText.length; i++) {
+    const ch = cleanText[i];
+    const next = cleanText[i + 1];
+    if (inQuotes) {
+      if (ch === '"' && next === '"') { cell += '"'; i++; }
+      else if (ch === '"') { inQuotes = false; }
+      else { cell += ch; }
+    } else {
+      if (ch === '"') { inQuotes = true; }
+      else if (ch === delim) { row.push(cell); cell = ''; }
+      else if (ch === '\r' && next === '\n') { row.push(cell); rows.push(row); row = []; cell = ''; i++; }
+      else if (ch === '\n' || ch === '\r') { row.push(cell); rows.push(row); row = []; cell = ''; }
+      else { cell += ch; }
+    }
+  }
+  if (cell.length || row.length) { row.push(cell); rows.push(row); }
+  return rows.filter(r => r.some(c => String(c || '').trim() !== ''));
+}
+
+function parseFlexibleSheetDate(val) {
+  if (!val) return new Date().toISOString();
+  const s = String(val).trim();
+  const d1 = new Date(s);
+  if (!isNaN(d1.getTime()) && /\d{4}/.test(s) && !/^\d{1,2}[\/\-]/.test(s)) return d1.toISOString();
+  const m = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})(?:[,\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
+  if (m) {
+    const yr = m[3].length === 2 ? ('20' + m[3]) : m[3];
+    const dt = new Date(Date.UTC(+yr, +m[2] - 1, +m[1], Math.max(0, +(m[4] || 12) - 1), +(m[5] || 0), +(m[6] || 0)));
+    if (!isNaN(dt.getTime())) return dt.toISOString();
+  }
+  return !isNaN(d1.getTime()) ? d1.toISOString() : new Date().toISOString();
+}
+
+function mapCsvRowsToLeads(rows) {
+  if (!rows || rows.length < 2) return [];
+  const hdr = rows[0].map(c => String(c || '').toLowerCase().trim());
+  const findCol = (keywords, fallbackIdx) => {
+    const idx = hdr.findIndex(h => keywords.some(k => h.includes(k)));
+    return idx !== -1 ? idx : fallbackIdx;
+  };
+  const cDate     = findCol(['date', 'horodateur', 'تاريخ', 'timestamp'], 0);
+  const cName     = findCol(['nom', 'full_name', 'name', 'الاسم'], 1);
+  const cCompany  = findCol(['sociét', 'societ', 'entreprise', 'company', 'شركة', 'مؤسسة'], 2);
+  const cActivity = findCol(['activit', 'النشاط', 'نشاط'], 3);
+  const cPhone    = findCol(['tél', 'tel', 'phone', 'mobile', 'هاتف', 'رقم'], 4);
+  const cEmail    = findCol(['mail', 'email', 'بريد', 'إيميل'], 5);
+  const cWilaya   = findCol(['wilaya', 'ولاية'], 6);
+  const cLang     = findCol(['lang', 'لغة'], 7);
+  const cSource   = findCol(['source', 'utm', 'مصدر'], 8);
+  const cPage     = findCol(['page', 'صفحة'], 9);
+  const cStatus   = findCol(['statut', 'status', 'حالة'], 10);
+  const cNotes    = findCol(['note', 'ملاحظ', 'تعليق'], 11);
+
+  return rows.slice(1).map((r, idx) => ({
+    date: parseFlexibleSheetDate(r[cDate]),
+    full_name: String(r[cName] || '').trim(),
+    company_name: String(r[cCompany] || '').trim(),
+    activity: String(r[cActivity] || '').trim(),
+    phone: String(r[cPhone] || '').trim().replace(/^'/, ''),
+    email: String(r[cEmail] || '').trim(),
+    wilaya: String(r[cWilaya] || 'Alger').trim() || 'Alger',
+    lang: String(r[cLang] || 'ar').trim() || 'ar',
+    source: String(r[cSource] || 'google_sheet_csv').trim() || 'google_sheet_csv',
+    page: String(r[cPage] || '').trim(),
+    status: keyToStoredStatus(statusToKey(r[cStatus] || 'Nouveau')),
+    notes: String(r[cNotes] || '').trim()
+  })).filter(x => x.full_name && x.phone);
+}
+
+async function importSheetCSV(e) {
+  const file = e && e.target && e.target.files ? e.target.files[0] : null;
+  if (!file) return;
+  const text = await file.text();
+  e.target.value = '';
+  const rows = parseDelimitedText(text);
+  const items = mapCsvRowsToLeads(rows);
+  if (!items.length) {
+    toast(lang === 'fr' ? 'Aucune ligne valide trouvée dans le CSV.' : 'لم يتم العثور على طلبات صالحة داخل ملف CSV.', 5000);
+    return;
+  }
+  toast(lang === 'fr' ? `Importation de ${items.length} demandes CSV vers PostgreSQL...` : `جاري استيراد ${items.length} طلب من CSV إلى PostgreSQL...`);
+  try {
+    const res = await fetch('/api/leads/import-batch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ leads: items, defaultSource: 'google_sheet_csv', auteur: 'Google Sheets (CSV)' })
+    });
+    const json = await res.json();
+    if (json && json.ok) {
+      await loadFromDb(true);
+      toast(lang === 'fr'
+        ? `CSV importé : +${json.inserted} ajoutés, ${json.updated} mis à jour, ${json.skipped} doublons ignorés`
+        : `تم استيراد CSV: +${json.inserted} طلب جديد، ${json.updated} محدث، ${json.skipped} مكرر`, 5500);
+    } else {
+      toast((json && json.error) || t('tApiErr'), 5500);
+    }
+  } catch (err) {
+    toast(t('tApiErr'), 5000);
+  }
+}
+
+function importDataFile(e) {
+  const file = e && e.target && e.target.files ? e.target.files[0] : null;
+  if (!file) return;
+  if (file.name.toLowerCase().endsWith('.csv') || file.name.toLowerCase().endsWith('.tsv')) {
+    return importSheetCSV(e);
+  }
+  return importDataJSON(e);
+}
+
 function importDataJSON(e) {
   const file = e.target.files[0];
   if (!file) return;
@@ -3883,14 +4000,16 @@ function importDataJSON(e) {
     try {
       const imported = JSON.parse(evt.target.result);
       if (Array.isArray(imported)) {
-        let added = 0;
-        for (const item of imported) {
-          if (!item || !item.full_name || !item.phone) continue;
-          const r = await syncLeadAdd({ ...item, skip_capi: true, skip_sheet_forward: true, manual: true });
-          if (r && r.ok && !r.duplicate) added++;
-        }
+        const res = await fetch('/api/leads/import-batch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ leads: imported, defaultSource: 'json_import', auteur: CURRENT_USER })
+        });
+        const json = await res.json();
         await loadFromDb(false);
-        toast(lang === 'fr' ? `Données importées dans PostgreSQL (+${added})` : `تم استيراد البيانات إلى PostgreSQL (+${added})`);
+        toast(lang === 'fr'
+          ? `Données importées dans PostgreSQL (+${(json && json.inserted) || 0})`
+          : `تم استيراد البيانات إلى PostgreSQL (+${(json && json.inserted) || 0})`, 4500);
       }
     } catch(err) {
       toast(lang === 'fr' ? 'Fichier JSON non valide' : 'الملف غير صالح');

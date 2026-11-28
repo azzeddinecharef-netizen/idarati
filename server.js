@@ -251,19 +251,38 @@ async function syncSheetLeads(sheetUrl) {
   }
 
   // Process oldest -> newest if get_leads returned newest -> oldest
-  const sheetLeads = [...json.leads].reverse();
+  const result = await upsertLeadsBatch([...json.leads].reverse(), {
+    defaultSource: 'google_sheet_import',
+    auteurLabel: 'Google Sheets'
+  });
+  console.log(`[DB] Sheet sync completed: ${result.inserted} inserted, ${result.updated} updated, ${result.skipped} skipped out of ${result.total} rows.`);
+  return result;
+}
+
+// Shared batch upsert helper for Google Sheets sync, CSV import, and local CRM migration
+async function upsertLeadsBatch(items, { defaultSource = 'import', auteurLabel = 'Import' } = {}) {
   let inserted = 0;
   let updated = 0;
   let skipped = 0;
   const seenKeysInBatch = new Set();
+  const list = Array.isArray(items) ? items : [];
 
-  for (const item of sheetLeads) {
-    const fullName = String(item.full_name || '').trim();
-    const phone = normalizePhone(item.phone || '');
+  for (const item of list) {
+    if (!item || typeof item !== 'object') {
+      skipped++;
+      continue;
+    }
+    const fullName = String(item.full_name || item.name || '').trim();
+    let phone = normalizePhone(item.phone || '');
     const pKey = phoneKey(phone);
     if (!fullName || !phone || !pKey) {
       skipped++;
       continue;
+    }
+    // Restore leading 0 if Excel/Sheets stripped it from a 9-digit DZ mobile (5/6/7xxxxxxxx)
+    const rawDigits = phone.replace(/\D/g, '');
+    if (rawDigits.length === 9 && /^[567]/.test(rawDigits)) {
+      phone = '0' + rawDigits;
     }
     if (seenKeysInBatch.has(pKey)) {
       skipped++;
@@ -274,21 +293,35 @@ async function syncSheetLeads(sheetUrl) {
     const rawId = item.id ? String(item.id).trim() : '';
     const leadId = (rawId && !rawId.startsWith('lead-row-'))
       ? rawId
-      : ('lead-sh-' + pKey.slice(-9) + '-' + crypto.randomBytes(2).toString('hex'));
+      : ('lead-imp-' + pKey.slice(-9) + '-' + crypto.randomBytes(2).toString('hex'));
 
     let createdAt = new Date().toISOString();
-    if (item.date) {
-      const parsedDate = new Date(item.date);
+    const rawDate = item.created_at || item.date || item.createdAt;
+    if (rawDate) {
+      const parsedDate = new Date(rawDate);
       if (!isNaN(parsedDate.getTime())) createdAt = parsedDate.toISOString();
     }
 
     const rowStatus = String(item.status || 'Nouveau').trim() || 'Nouveau';
     const rowNotes = String(item.notes || '').trim();
-    const rowSource = String(item.source || 'google_sheet_import').trim() || 'google_sheet_import';
+    const rowSource = String(item.source || defaultSource).trim() || defaultSource;
+    const rowCompany = String(item.company_name || item.company || '').trim();
+    const rowActivity = String(item.activity || '').trim();
+    const rowEmail = String(item.email || '').trim();
+    const rowWilaya = String(item.wilaya || 'Alger').trim() || 'Alger';
+    const rowLang = String(item.lang || 'ar').trim() || 'ar';
+    const rowPage = String(item.page || '').trim();
+    const rowDue = item.date_rappel || null;
+    const rowDueType = item.type_rappel || null;
+    const rowDueStat = item.rappel_statut || '';
+    const rowTentatives = Number.isFinite(Number(item.tentatives))
+      ? parseInt(item.tentatives, 10)
+      : (rowStatus.toLowerCase().includes('pas de r') ? 1 : 0);
 
     if (pool) {
       const check = await pool.query(
-        `SELECT id, status, notes, company_name, activity, email FROM leads WHERE ${PG_PHONE_EXPR} = $1 LIMIT 1`,
+        `SELECT id, status, notes, company_name, activity, email, date_rappel, type_rappel, rappel_statut, tentatives
+         FROM leads WHERE ${PG_PHONE_EXPR} = $1 LIMIT 1`,
         [pKey]
       );
       if (check.rows.length > 0) {
@@ -299,6 +332,10 @@ async function syncSheetLeads(sheetUrl) {
         let newCompany = existing.company_name || '';
         let newActivity = existing.activity || '';
         let newEmail = existing.email || '';
+        let newDue = existing.date_rappel || null;
+        let newDueType = existing.type_rappel || null;
+        let newDueStat = existing.rappel_statut || '';
+        let newTentatives = existing.tentatives || 0;
 
         if (rowStatus !== 'Nouveau' && existing.status === 'Nouveau') {
           newStatus = rowStatus;
@@ -308,23 +345,27 @@ async function syncSheetLeads(sheetUrl) {
           newNotes = (newNotes ? newNotes + ' | ' : '') + rowNotes;
           needUpdate = true;
         }
-        if (!newCompany && item.company_name) {
-          newCompany = String(item.company_name).trim();
+        if (!newCompany && rowCompany) { newCompany = rowCompany; needUpdate = true; }
+        if (!newActivity && rowActivity) { newActivity = rowActivity; needUpdate = true; }
+        if (!newEmail && rowEmail) { newEmail = rowEmail; needUpdate = true; }
+        if (!newDue && rowDue) {
+          newDue = rowDue;
+          newDueType = rowDueType || 'rappel';
+          newDueStat = rowDueStat || 'a_faire';
           needUpdate = true;
         }
-        if (!newActivity && item.activity) {
-          newActivity = String(item.activity).trim();
-          needUpdate = true;
-        }
-        if (!newEmail && item.email) {
-          newEmail = String(item.email).trim();
+        if (rowTentatives > newTentatives) {
+          newTentatives = rowTentatives;
           needUpdate = true;
         }
 
         if (needUpdate) {
           await pool.query(
-            'UPDATE leads SET status = $1, notes = $2, company_name = $3, activity = $4, email = $5 WHERE id = $6',
-            [newStatus, newNotes, newCompany, newActivity, newEmail, existing.id]
+            `UPDATE leads
+             SET status = $1, notes = $2, company_name = $3, activity = $4, email = $5,
+                 date_rappel = $6, type_rappel = $7, rappel_statut = $8, tentatives = $9
+             WHERE id = $10`,
+            [newStatus, newNotes, newCompany, newActivity, newEmail, newDue, newDueType, newDueStat, newTentatives, existing.id]
           );
           updated++;
         } else {
@@ -332,30 +373,22 @@ async function syncSheetLeads(sheetUrl) {
         }
       } else {
         await pool.query(
-          `INSERT INTO leads (id, created_at, full_name, company_name, activity, phone, email, wilaya, lang, source, page, status, notes, tentatives)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+          `INSERT INTO leads (
+             id, created_at, full_name, company_name, activity, phone, email, wilaya, lang,
+             source, page, status, notes, date_rappel, type_rappel, rappel_statut, tentatives
+           )
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
           [
-            leadId,
-            createdAt,
-            fullName,
-            String(item.company_name || '').trim(),
-            String(item.activity || '').trim(),
-            phone,
-            String(item.email || '').trim(),
-            String(item.wilaya || 'Alger').trim() || 'Alger',
-            String(item.lang || 'ar').trim() || 'ar',
-            rowSource,
-            String(item.page || '').trim(),
-            rowStatus,
-            rowNotes,
-            rowStatus.toLowerCase().includes('pas de r') ? 1 : 0
+            leadId, createdAt, fullName, rowCompany, rowActivity, phone, rowEmail,
+            rowWilaya, rowLang, rowSource, rowPage, rowStatus, rowNotes,
+            rowDue, rowDueType, rowDueStat, rowTentatives
           ]
         );
         await pool.query(
           `INSERT INTO events (id, lead_id, type, ancien_statut, nouveau_statut, note, date_rappel, auteur, created_at)
-           VALUES ($1, $2, 'creation', '', $3, $4, '', 'Google Sheets', $5)
+           VALUES ($1, $2, 'creation', '', $3, $4, '', $5, $6)
            ON CONFLICT (id) DO NOTHING`,
-          ['ev-init-' + leadId, leadId, rowStatus, rowNotes || 'Importé depuis Google Sheets', createdAt]
+          ['ev-init-' + leadId, leadId, rowStatus, rowNotes || `Importé (${auteurLabel})`, String(item.auteur || auteurLabel), createdAt]
         );
         inserted++;
       }
@@ -366,36 +399,20 @@ async function syncSheetLeads(sheetUrl) {
         skipped++;
       } else {
         fallbackLeads.push({
-          id: leadId,
-          created_at: createdAt,
-          full_name: fullName,
-          company_name: String(item.company_name || '').trim(),
-          activity: String(item.activity || '').trim(),
-          phone,
-          email: String(item.email || '').trim(),
-          wilaya: String(item.wilaya || 'Alger').trim() || 'Alger',
-          lang: String(item.lang || 'ar').trim() || 'ar',
-          source: rowSource,
-          page: String(item.page || '').trim(),
-          status: rowStatus,
-          notes: rowNotes,
-          tentatives: rowStatus.toLowerCase().includes('pas de r') ? 1 : 0
+          id: leadId, created_at: createdAt, full_name: fullName, company_name: rowCompany,
+          activity: rowActivity, phone, email: rowEmail, wilaya: rowWilaya, lang: rowLang,
+          source: rowSource, page: rowPage, status: rowStatus, notes: rowNotes,
+          date_rappel: rowDue, type_rappel: rowDueType, rappel_statut: rowDueStat, tentatives: rowTentatives
         });
         inserted++;
         writeFallbackLeads(fallbackLeads);
 
         const fallbackEvents = readFallbackEvents();
-        if (!fallbackEvents.some(e => e.lead_id === leadId && e.type === 'creation')) {
+        if (!fallbackEvents.some(e => String(e.lead_id) === String(leadId) && e.type === 'creation')) {
           fallbackEvents.push({
-            id: 'ev-init-' + leadId,
-            lead_id: leadId,
-            type: 'creation',
-            ancien_statut: '',
-            nouveau_statut: rowStatus,
-            note: rowNotes || 'Importé depuis Google Sheets',
-            date_rappel: '',
-            auteur: 'Google Sheets',
-            created_at: createdAt
+            id: 'ev-init-' + leadId, lead_id: leadId, type: 'creation', ancien_statut: '',
+            nouveau_statut: rowStatus, note: rowNotes || `Importé (${auteurLabel})`, date_rappel: '',
+            auteur: String(item.auteur || auteurLabel), created_at: createdAt
           });
           writeFallbackEvents(fallbackEvents);
         }
@@ -403,8 +420,7 @@ async function syncSheetLeads(sheetUrl) {
     }
   }
 
-  console.log(`[DB] Sheet sync completed: ${inserted} inserted, ${updated} updated, ${skipped} skipped out of ${sheetLeads.length} rows.`);
-  return { ok: true, total: sheetLeads.length, inserted, updated, skipped };
+  return { ok: true, total: list.length, inserted, updated, skipped };
 }
 
 // Helper: Read/Write JSON fallbacks (used only if DATABASE_URL is absent)
@@ -1113,6 +1129,25 @@ app.post('/api/leads/dedupe', async (req, res) => {
     return res.json({ ok: true, removed });
   } catch (err) {
     console.error('[API Leads Dedupe] Error:', err);
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+// BATCH IMPORT LEADS (CSV / JSON / LOCAL BROWSER MIGRATION -> PostgreSQL)
+app.post('/api/leads/import-batch', async (req, res) => {
+  try {
+    const items = Array.isArray(req.body?.leads) ? req.body.leads : (Array.isArray(req.body) ? req.body : []);
+    if (!items.length) {
+      return res.status(400).json({ ok: false, error: 'leads array is required.' });
+    }
+    const result = await upsertLeadsBatch(items, {
+      defaultSource: req.body?.defaultSource || 'csv_import',
+      auteurLabel: req.body?.auteur || 'Import'
+    });
+    console.log(`[API Import Batch] Completed: inserted=${result.inserted}, updated=${result.updated}, skipped=${result.skipped} (total=${result.total})`);
+    return res.json(result);
+  } catch (err) {
+    console.error('[API Import Batch] Error:', err.message);
     res.status(500).json({ ok: false, error: err.message });
   }
 });

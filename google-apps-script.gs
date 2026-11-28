@@ -185,15 +185,34 @@ function doGet(e) {
     const sh = getSheet_();
     const data = sh.getDataRange().getValues();
     if (data.length <= 1) return json_({ ok: true, leads: [] });
-    
+
+    // قراءة عناوين الأعمدة بمرونة لضمان التوافق حتى مع اختلاف ترتيب الأعمدة في الجدول
+    const hdr = (data[0] || []).map(c => String(c || '').toLowerCase().trim());
+    const findCol = (keywords, fallbackIdx) => {
+      const idx = hdr.findIndex(h => keywords.some(k => h.includes(k)));
+      return idx !== -1 ? idx : fallbackIdx;
+    };
+    const cDate     = findCol(['date', 'horodateur', 'تاريخ', 'timestamp'], 0);
+    const cName     = findCol(['nom', 'full_name', 'name', 'الاسم'], 1);
+    const cCompany  = findCol(['sociét', 'societ', 'entreprise', 'company', 'شركة', 'مؤسسة'], 2);
+    const cActivity = findCol(['activit', 'النشاط', 'نشاط'], 3);
+    const cPhone    = findCol(['tél', 'tel', 'phone', 'mobile', 'هاتف', 'رقم'], 4);
+    const cEmail    = findCol(['mail', 'email', 'بريد', 'إيميل'], 5);
+    const cWilaya   = findCol(['wilaya', 'ولاية'], 6);
+    const cLang     = findCol(['lang', 'لغة'], 7);
+    const cSource   = findCol(['source', 'utm', 'مصدر'], 8);
+    const cPage     = findCol(['page', 'صفحة'], 9);
+    const cStatus   = findCol(['statut', 'status', 'حالة'], 10);
+    const cNotes    = findCol(['note', 'ملاحظ', 'تعليق'], 11);
+
     const leads = [];
     const seenPhones = new Set();
 
     // نقرأ من الأحدث (أسفل الجدول) إلى الأقدم (أعلى الجدول)
     for (let i = data.length - 1; i >= 1; i--) {
       const r = data[i];
-      if (!r[0] && !r[1]) continue;
-      const rawPhone = String(r[4] || '');
+      if (!r[cDate] && !r[cName] && !r[cPhone]) continue;
+      const rawPhone = String(r[cPhone] || '');
       const norm = normPhone_(rawPhone);
 
       // استبعاد التكرارات وإرجاع أحدث سطر فقط لهذا العميل
@@ -204,18 +223,18 @@ function doGet(e) {
 
       leads.push({
         id: 'lead-row-' + i,
-        date: safeIsoDate_(r[0]),
-        full_name: String(r[1] || ''),
-        company_name: String(r[2] || ''),
-        activity: String(r[3] || ''),
+        date: safeIsoDate_(r[cDate]),
+        full_name: String(r[cName] || ''),
+        company_name: String(r[cCompany] || ''),
+        activity: String(r[cActivity] || ''),
         phone: rawPhone.replace(/^'/, ''),
-        email: String(r[5] || ''),
-        wilaya: String(r[6] || 'Alger'),
-        lang: String(r[7] || 'ar'),
-        source: String(r[8] || 'web'),
-        page: String(r[9] || ''),
-        status: String(r[10] || 'Nouveau'),
-        notes: String(r[11] || '')
+        email: String(r[cEmail] || ''),
+        wilaya: String(r[cWilaya] || 'Alger'),
+        lang: String(r[cLang] || 'ar'),
+        source: String(r[cSource] || 'web'),
+        page: String(r[cPage] || ''),
+        status: String(r[cStatus] || 'Nouveau'),
+        notes: String(r[cNotes] || '')
       });
     }
 
@@ -321,12 +340,18 @@ function getSheet_() {
   }
   let sh = ss.getSheetByName(SHEET_NAME);
   if (!sh) {
-    const firstSheet = ss.getSheets()[0];
-    if (firstSheet && (firstSheet.getName() === 'Sheet1' || firstSheet.getName() === 'Feuille 1' || firstSheet.getName() === 'ورقة 1')) {
-      firstSheet.setName(SHEET_NAME);
-      sh = firstSheet;
+    // إذا كانت الورقة مسماة باسم آخر وتحتوي على بيانات الطلبات، نستخدمها مباشرة بدل إنشاء ورقة فارغة
+    const populated = ss.getSheets().find(s => s.getName() !== EVENTS_SHEET_NAME && s.getLastRow() > 1);
+    if (populated) {
+      sh = populated;
     } else {
-      sh = ss.insertSheet(SHEET_NAME);
+      const firstSheet = ss.getSheets()[0];
+      if (firstSheet && (firstSheet.getName() === 'Sheet1' || firstSheet.getName() === 'Feuille 1' || firstSheet.getName() === 'ورقة 1')) {
+        firstSheet.setName(SHEET_NAME);
+        sh = firstSheet;
+      } else {
+        sh = ss.insertSheet(SHEET_NAME);
+      }
     }
   }
   if (sh.getLastRow() === 0) {
