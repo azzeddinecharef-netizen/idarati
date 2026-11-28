@@ -218,7 +218,15 @@ app.use('/api', async (req, res, next) => {
 
 // Core logic: Sync & Inject leads from Google Sheet into Database (deduplicating by phone)
 async function syncSheetLeads(sheetUrl) {
+  sheetUrl = String(sheetUrl || '').trim();
   if (!sheetUrl) return { ok: false, error: 'SHEET_URL is required' };
+  if (sheetUrl.includes('docs.google.com/spreadsheets')) {
+    throw new Error('SHEET_URL points to Google Sheets spreadsheet HTML instead of Apps Script Web App (/exec). Set the https://script.google.com/macros/s/.../exec URL.');
+  }
+  if (!/\/exec(\?|$)/i.test(sheetUrl) && /\/(dev|edit)(\?|$)/i.test(sheetUrl)) {
+    throw new Error(`SHEET_URL must end with /exec (not /dev or /edit): ...${sheetUrl.slice(-28)}`);
+  }
+
   const fetchUrl = sheetUrl + (sheetUrl.includes('?') ? '&' : '?') + 'action=get_leads&t=' + Date.now();
   const response = await fetch(fetchUrl, {
     method: 'GET',
@@ -226,14 +234,17 @@ async function syncSheetLeads(sheetUrl) {
     signal: AbortSignal.timeout(20000)
   });
   const rawBody = await response.text();
+  if (response.status === 404) {
+    throw new Error(`Apps Script Web App HTTP 404 (...${sheetUrl.slice(-28)}): النشر غير موجود أو الرابط قديم. قم بعمل Deploy ← New deployment ← Web app (Anyone) وضع رابط /exec الجديد في SHEET_URL على Railway.`);
+  }
   if (!response.ok) {
-    throw new Error(`Google Sheets returned HTTP ${response.status}: ${rawBody.slice(0, 160)}`);
+    throw new Error(`Google Sheets returned HTTP ${response.status} (...${sheetUrl.slice(-24)}): ${rawBody.slice(0, 140)}`);
   }
   let json;
   try {
     json = JSON.parse(rawBody);
   } catch (parseErr) {
-    throw new Error(`Google Sheets did not return valid JSON (ensure Web App executes as "Me" and access is "Anyone"): ${rawBody.slice(0, 140)}`);
+    throw new Error(`Google Sheets did not return JSON (ensure "Execute as: Me" and "Who has access: Anyone"): ${rawBody.slice(0, 120)}`);
   }
   if (!json || !json.ok || !Array.isArray(json.leads)) {
     throw new Error(`Unexpected JSON from Google Sheets: ${JSON.stringify(json).slice(0, 160)}`);
@@ -1109,14 +1120,17 @@ app.post('/api/leads/dedupe', async (req, res) => {
 // IMPORT & INJECT GOOGLE SHEET LEADS INTO DATABASE (POST /api/leads/import-sheet)
 app.post('/api/leads/import-sheet', async (req, res) => {
   try {
-    const sheetUrl = (req.body && req.body.sheetUrl) || process.env.SHEET_URL || process.env.GOOGLE_SHEET_URL;
+    const envSheetUrl = (process.env.SHEET_URL || process.env.GOOGLE_SHEET_URL || '').trim();
+    const bodySheetUrl = (req.body && req.body.sheetUrl) ? String(req.body.sheetUrl).trim() : '';
+    // Always prefer Railway environment variable SHEET_URL unless explicitly overridden from Settings
+    const sheetUrl = (req.body && req.body.forceOverride && bodySheetUrl) ? bodySheetUrl : (envSheetUrl || bodySheetUrl);
     if (!sheetUrl) {
       return res.status(400).json({ ok: false, error: 'SHEET_URL is not configured.' });
     }
     const result = await syncSheetLeads(sheetUrl);
     return res.json(result);
   } catch (err) {
-    console.error('[API Import Sheet] Error:', err);
+    console.error('[API Import Sheet] Error:', err.message);
     res.status(500).json({ ok: false, error: err.message });
   }
 });

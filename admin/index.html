@@ -979,7 +979,7 @@ function keyToStoredStatus(key) {
 
 /* ================= APP CONFIG ================= */
 let appConfig = {
-  sheetUrl: 'https://script.google.com/macros/s/AKfycbxk3HUf8-62n7iHGxgmO7UgfasDRSmsMjRmSHoLO5kgBxFOAVU_LOw6NvJELw8C7Rck/exec',
+  sheetUrl: '',
   pin: 'admin2026',
   waTemplateAr: 'السلام عليكم ورحمة الله، الأستاذ(ة) {NAME}، معكم مستشاركم القانوني من مؤسسة IDARATI بخصوص طلبكم لإنشاء شركة {COMPANY} في {WILAYA}. هل الوقت مناسب لإفادتكم بالتفاصيل وتحديد موعد؟',
   waTemplateFr: "Bonjour M./Mme {NAME}, je suis votre conseiller de IDARATI Company concernant votre demande de création d'entreprise {COMPANY} à {WILAYA}. Quand seriez-vous disponible pour un échange ?",
@@ -1126,13 +1126,13 @@ const store = {
   set: (k, v) => { try { localStorage.setItem(k, v); } catch(e) {} }
 };
 
-function toast(msg){
+function toast(msg, ms = 3000){
   const el = $('#toast');
   if (!el) return;
   el.textContent = msg;
   el.classList.add('show');
   clearTimeout(el._h);
-  el._h = setTimeout(() => el.classList.remove('show'), 2800);
+  el._h = setTimeout(() => el.classList.remove('show'), ms);
 }
 
 let pendingDelete = null;
@@ -1344,7 +1344,10 @@ async function loadFromDb(silent = false) {
     if (cfgRes && cfgRes.ok) {
       const srvCfg = await cfgRes.json().catch(() => null);
       if (srvCfg) {
-        if (!appConfig.sheetUrl && srvCfg.sheetUrl) appConfig.sheetUrl = srvCfg.sheetUrl;
+        // Railway server SHEET_URL takes priority over legacy cached/dead deployment URLs
+        if (srvCfg.sheetUrl) {
+          appConfig.sheetUrl = srvCfg.sheetUrl;
+        }
         if (!appConfig.pixel?.id && srvCfg.pixelId) {
           appConfig.pixel = { ...(appConfig.pixel || {}), id: srvCfg.pixelId };
         }
@@ -3492,6 +3495,7 @@ async function injectSheetLeadsToRailway(silent = false) {
   const btn = $('#importSheetBtn');
   if (btn) btn.disabled = true;
   try {
+    // Let Railway process.env.SHEET_URL win by default; pass sheetUrl only as fallback if env var is unset
     const res = await fetch('/api/leads/import-sheet', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -3502,14 +3506,14 @@ async function injectSheetLeadsToRailway(silent = false) {
       if (!silent) {
         toast(lang === 'fr'
           ? `Import terminé : +${json.inserted || 0} nouveaux, ${json.updated || 0} mis à jour (${json.total || 0} analysés)`
-          : `تم الاستيراد بنجاح: +${json.inserted || 0} طلب جديد، ${json.updated || 0} محدث (من أصل ${json.total || 0})`);
+          : `تم الاستيراد بنجاح: +${json.inserted || 0} طلب جديد، ${json.updated || 0} محدث (من أصل ${json.total || 0})`, 4500);
       }
       await loadFromDb(true);
     } else {
-      if (!silent) toast((json && json.error) || 'Erreur Railway');
+      if (!silent) toast((json && json.error) || 'Erreur Railway', 6500);
     }
   } catch (e) {
-    if (!silent) toast(t('tApiErr'));
+    if (!silent) toast(t('tApiErr'), 5000);
   } finally {
     if (btn) btn.disabled = false;
   }
