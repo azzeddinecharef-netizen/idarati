@@ -240,6 +240,157 @@ async function cleanCorruptedHistoryAndLeads() {
   }
 }
 
+// Authoritative calendar dates (DD/MM/YYYY -> YYYY-MM-DD) from CRM PDF export (63 records, 28/11/2026 19:42)
+// Only updates already-existing DB leads matching by phone; never inserts missing or deletes unmatched rows.
+const PDF_HISTORICAL_DATES = {
+  '667139437': '2026-11-26', // #1 alaa dinne
+  '770707680': '2026-11-26', // #2
+  '554099999': '2026-11-26', // #3
+  '655141779': '2026-11-26', // #4
+  '660138988': '2026-11-26', // #5
+  '555438865': '2026-11-26', // #6 BOUSMAHA
+  '774191560': '2026-11-26', // #7 belabed karim
+  '551943147': '2026-11-26', // #8
+  '772439794': '2026-11-26', // #9 MR HICHAM
+  '542097535': '2026-11-26', // #10 مكيد غانم
+  '672679327': '2026-11-25', // #11 بن علية احمد
+  '673705253': '2026-11-25', // #12 Hicham Benhamdi
+  '771442354': '2026-11-25', // #13 دهيني
+  '791145886': '2026-11-26', // #14 Imad
+  '666702961': '2026-11-26', // #15 DJEBAILI KHALED
+  '797022164': '2026-11-25', // #16 abdelmalek mohamed salhi
+  '666759352': '2026-11-25', // #17 AMIR
+  '540048713': '2026-11-25', // #18
+  '553003638': '2026-11-25', // #19 OUMECHOUK YOUCEF
+  '557431462': '2026-11-25', // #20 Makhloufi Amel
+  '777284962': '2026-11-25', // #21
+  '549489793': '2026-11-24', // #22
+  '556538705': '2026-11-24', // #23
+  '33676009861': '2026-11-25', // #24 مباركي عبد الرحيم
+  '656878903': '2026-11-25', // #25 Boubakar Saib
+  '777284928': '2026-11-25', // #26 ايمن صحراوي
+  '550095962': '2026-11-23', // #27 Mouhammed ALi Belkheiri
+  '770800536': '2026-11-23', // #28 جمال
+  '668400633': '2026-11-23', // #29 محمد الأمين عقون
+  '798384213': '2026-11-24', // #30 ishak Hemici
+  '550814122': '2026-11-24', // #31 ballout lazhar
+  '550532648': '2026-11-24', // #32 خرشوش كريم Kherchouche
+  '675251328': '2026-11-24', // #33 زائدة سمير
+  '555376193': '2026-11-24', // #34 Sofiane Biskou
+  '540342595': '2026-11-24', // #35 El Hadj Abdelkader Mansour Ouahchia
+  '665906780': '2026-11-24', // #36 محمد مجدوبي
+  '675757407': '2026-11-24', // #37 Islam Mohamed
+  '791002340': '2026-11-24', // #38 ياسين
+  '770915253': '2026-11-24', // #39 fateh
+  '551057421': '2026-11-24', // #40 KM PRO
+  '555228848': '2026-11-24', // #41 YACINE KADRI
+  '661969680': '2026-11-24', // #42
+  '540738765': '2026-11-24', // #43 JALIL NASSIM
+  '550909615': '2026-11-24', // #44 MAHMOUDI MUSTAPHA
+  '674223100': '2026-11-24', // #45 HICHEM CHEHH
+  '772958376': '2026-11-24', // #46 YACINE LAZREG
+  '661813395': '2026-11-24', // #47 بن برايم رضوان
+  '560092071': '2026-11-24', // #48 جعدي نيبيل
+  '776836624': '2026-11-24', // #49 Kaced sami
+  '797303402': '2026-11-24', // #50 شمام علاء الدين
+  '540143164': '2026-11-24', // #51 شيماء بلخطاب
+  '675619199': '2026-11-24', // #52 Hadj MAHAMMED
+  '559407512': '2026-11-23', // #53 جيهان
+  '770881980': '2026-11-22', // #54 فريد
+  '564143771': '2026-11-22', // #55 دحان سيداحمد مالك
+  '672979769': '2026-11-22', // #56 Imen Abdouahad
+  '781799943': '2026-11-22', // #57 Merouane
+  '243899639009': '2026-11-22', // #58 Jonathan Ralif Ongeni
+  '557772151': '2026-10-22', // #59 LAROUCI NASSEREDDINE
+  '771034952': '2026-10-23', // #60 Mld
+  '558576243': '2026-10-23', // #61 Ali Sky
+  '792581917': '2026-10-23', // #62 Abdelkader Addad
+  '791226500': '2026-10-23'  // #63 مخناش مصطفى
+};
+
+/**
+ * Replace calendar YYYY-MM-DD in Africa/Algiers (UTC+1 fixed) while keeping existing HH:MM:SS.ms verbatim.
+ */
+function replaceAlgiersDateKeepingTime(existingDate, targetYmd) {
+  if (!targetYmd) return null;
+  const baseMs = existingDate ? new Date(existingDate).getTime() : NaN;
+  if (isNaN(baseMs)) return null;
+  const algiers = new Date(baseMs + 3600000);
+  const pad2 = n => String(n).padStart(2, '0');
+  const curYmd = `${algiers.getUTCFullYear()}-${pad2(algiers.getUTCMonth() + 1)}-${pad2(algiers.getUTCDate())}`;
+  if (curYmd === targetYmd) return null;
+  const [yr, mo, day] = targetYmd.split('-').map(Number);
+  const nextUtcMs = Date.UTC(yr, mo - 1, day, algiers.getUTCHours(), algiers.getUTCMinutes(), algiers.getUTCSeconds(), algiers.getUTCMilliseconds()) - 3600000;
+  return new Date(nextUtcMs).toISOString();
+}
+
+function buildPdfDateRepairPlan(leadRows, eventRows) {
+  const leadUpdates = [];
+  const targetByLeadId = new Map();
+
+  for (const l of leadRows) {
+    let key = phoneKey(l.phone);
+    if (key.startsWith('00')) key = key.slice(2);
+    const targetYmd = PDF_HISTORICAL_DATES[key];
+    if (!targetYmd) continue;
+    targetByLeadId.set(String(l.id), targetYmd);
+    const nextIso = replaceAlgiersDateKeepingTime(l.created_at, targetYmd);
+    if (nextIso) {
+      leadUpdates.push({ id: l.id, created_at: nextIso });
+    }
+  }
+
+  const eventUpdates = [];
+  for (const ev of eventRows) {
+    if (ev.type !== 'creation') continue;
+    const targetYmd = targetByLeadId.get(String(ev.lead_id));
+    if (!targetYmd) continue;
+    const nextIso = replaceAlgiersDateKeepingTime(ev.created_at, targetYmd);
+    if (nextIso) {
+      eventUpdates.push({ id: ev.id, created_at: nextIso });
+    }
+  }
+
+  return { leadUpdates, eventUpdates };
+}
+
+async function applyPdfDateRepairs() {
+  if (pool) {
+    const leadsRes = await pool.query('SELECT id, phone, created_at FROM leads');
+    const eventsRes = await pool.query("SELECT id, lead_id, type, created_at FROM events WHERE type = 'creation'");
+    const plan = buildPdfDateRepairPlan(leadsRes.rows, eventsRes.rows);
+    for (const u of plan.leadUpdates) {
+      await pool.query('UPDATE leads SET created_at = $1 WHERE id = $2', [u.created_at, u.id]);
+    }
+    for (const u of plan.eventUpdates) {
+      await pool.query('UPDATE events SET created_at = $1 WHERE id = $2', [u.created_at, u.id]);
+    }
+    if (plan.leadUpdates.length || plan.eventUpdates.length) {
+      console.log(`[DB] Repaired PDF dates (kept existing hours): ${plan.leadUpdates.length} leads, ${plan.eventUpdates.length} creation events.`);
+    }
+  } else {
+    const fLeads = readFallbackLeads();
+    const fEvents = readFallbackEvents();
+    const plan = buildPdfDateRepairPlan(fLeads, fEvents);
+    if (plan.leadUpdates.length) {
+      const updById = new Map(plan.leadUpdates.map(u => [String(u.id), u.created_at]));
+      for (const l of fLeads) {
+        const nextTs = updById.get(String(l.id));
+        if (nextTs) l.created_at = nextTs;
+      }
+      writeFallbackLeads(fLeads);
+    }
+    if (plan.eventUpdates.length) {
+      const evById = new Map(plan.eventUpdates.map(u => [String(u.id), u.created_at]));
+      for (const ev of fEvents) {
+        const nextTs = evById.get(String(ev.id));
+        if (nextTs) ev.created_at = nextTs;
+      }
+      writeFallbackEvents(fEvents);
+    }
+  }
+}
+
 function getDefaultPin() {
   return (process.env.ADMIN_PIN || 'admin2026').trim();
 }
@@ -344,6 +495,8 @@ async function initDb() {
 
       // Auto-heal any corrupted notes, missing leading 0 phones, and duplicate/noise history events
       await cleanCorruptedHistoryAndLeads();
+      // Apply day-only date corrections for leads matching the authoritative PDF (preserves existing hour:min and unmatched leads)
+      await applyPdfDateRepairs();
 
       dbConnected = true;
       dbInitError = null;
@@ -372,6 +525,7 @@ async function initDb() {
     }
     console.log('[DB] Local fallback JSON database initialized at data/leads.json, data/events.json, and data/users.json');
     await cleanCorruptedHistoryAndLeads();
+    await applyPdfDateRepairs();
   }
 }
 
