@@ -64,6 +64,28 @@ function normalizePhone(p) {
   return String(p).replace(/[\s.\-()']/g, '').trim();
 }
 
+// Helper: Merge pipe-separated notes while deduplicating identical segments in order
+function mergeUniqueNotes(existingNotes, incomingNotes) {
+  const seen = new Set();
+  const merged = [];
+  const added = [];
+  const pushSegments = (raw, isIncoming) => {
+    for (const seg of String(raw || '').split('|')) {
+      const clean = seg.trim();
+      if (!clean || seen.has(clean)) continue;
+      seen.add(clean);
+      merged.push(clean);
+      if (isIncoming) added.push(clean);
+    }
+  };
+  pushSegments(existingNotes, false);
+  pushSegments(incomingNotes, true);
+  return {
+    merged: merged.join(' | '),
+    addedNote: added.join(' | ')
+  };
+}
+
 function getDefaultPin() {
   return (process.env.ADMIN_PIN || 'admin2026').trim();
 }
@@ -290,7 +312,7 @@ async function upsertLeadsBatch(items, { defaultSource = 'import', auteurLabel =
     }
 
     const rowStatus = String(item.status || 'Nouveau').trim() || 'Nouveau';
-    const rowNotes = String(item.notes || '').trim();
+    const rowNotes = mergeUniqueNotes('', item.notes || '').merged;
     const rowSource = String(item.source || defaultSource).trim() || defaultSource;
     const rowCompany = String(item.company_name || item.company || '').trim();
     const rowActivity = String(item.activity || '').trim();
@@ -307,13 +329,14 @@ async function upsertLeadsBatch(items, { defaultSource = 'import', auteurLabel =
 
     if (pool) {
       const check = await pool.query(
-        `SELECT id, status, notes, company_name, activity, email, date_rappel, type_rappel, rappel_statut, tentatives
+        `SELECT id, phone, status, notes, company_name, activity, email, date_rappel, type_rappel, rappel_statut, tentatives
          FROM leads WHERE ${PG_PHONE_EXPR} = $1 LIMIT 1`,
         [pKey]
       );
       if (check.rows.length > 0) {
         const existing = check.rows[0];
         let needUpdate = false;
+        let newPhone = existing.phone || phone;
         let newStatus = existing.status;
         let newNotes = existing.notes || '';
         let newCompany = existing.company_name || '';
@@ -324,13 +347,21 @@ async function upsertLeadsBatch(items, { defaultSource = 'import', auteurLabel =
         let newDueStat = existing.rappel_statut || '';
         let newTentatives = existing.tentatives || 0;
 
+        const existingDigits = String(existing.phone || '').replace(/\D/g, '');
+        if (existingDigits.length === 9 && /^[567]/.test(existingDigits) && phone.startsWith('0')) {
+          newPhone = phone;
+          needUpdate = true;
+        }
         if (rowStatus !== 'Nouveau' && existing.status === 'Nouveau') {
           newStatus = rowStatus;
           needUpdate = true;
         }
-        if (rowNotes && !newNotes.includes(rowNotes)) {
-          newNotes = (newNotes ? newNotes + ' | ' : '') + rowNotes;
-          needUpdate = true;
+        if (rowNotes) {
+          const noteMerge = mergeUniqueNotes(existing.notes, rowNotes);
+          if (noteMerge.merged && noteMerge.merged !== (existing.notes || '').trim()) {
+            newNotes = noteMerge.merged;
+            needUpdate = true;
+          }
         }
         if (!newCompany && rowCompany) { newCompany = rowCompany; needUpdate = true; }
         if (!newActivity && rowActivity) { newActivity = rowActivity; needUpdate = true; }
@@ -349,10 +380,10 @@ async function upsertLeadsBatch(items, { defaultSource = 'import', auteurLabel =
         if (needUpdate) {
           await pool.query(
             `UPDATE leads
-             SET status = $1, notes = $2, company_name = $3, activity = $4, email = $5,
-                 date_rappel = $6, type_rappel = $7, rappel_statut = $8, tentatives = $9
-             WHERE id = $10`,
-            [newStatus, newNotes, newCompany, newActivity, newEmail, newDue, newDueType, newDueStat, newTentatives, existing.id]
+             SET phone = $1, status = $2, notes = $3, company_name = $4, activity = $5, email = $6,
+                 date_rappel = $7, type_rappel = $8, rappel_statut = $9, tentatives = $10
+             WHERE id = $11`,
+            [newPhone, newStatus, newNotes, newCompany, newActivity, newEmail, newDue, newDueType, newDueStat, newTentatives, existing.id]
           );
           updated++;
         } else {
@@ -788,18 +819,15 @@ app.post(['/api/leads', '/api/orders', '/api/submit'], async (req, res) => {
         const existing = existCheck.rows[0];
         savedLeadId = existing.id;
 
-        // Avoid exponential duplication: only append genuinely new distinct note content
-        let mergedNotes = existing.notes || '';
-        const incomingNote = newLead.notes || '';
-        const existingSegments = mergedNotes.split('|').map(x => x.trim()).filter(Boolean);
+        // Avoid exponential duplication: merge only genuinely distinct note segments
+        const noteMerge = mergeUniqueNotes(existing.notes, newLead.notes);
         let noteAddedToLog = '';
 
-        if (incomingNote && !existingSegments.includes(incomingNote) && !mergedNotes.includes(incomingNote)) {
-          mergedNotes = (mergedNotes ? mergedNotes + ' | ' : '') + incomingNote;
-          noteAddedToLog = incomingNote;
+        if (noteMerge.addedNote) {
+          noteAddedToLog = noteMerge.addedNote;
           const updRes = await pool.query(
             'UPDATE leads SET notes = $1 WHERE id = $2 RETURNING *',
-            [mergedNotes, existing.id]
+            [noteMerge.merged, existing.id]
           );
           savedRow = updRes.rows[0] || existing;
         } else {
@@ -869,12 +897,11 @@ app.post(['/api/leads', '/api/orders', '/api/submit'], async (req, res) => {
         isDuplicate = true;
         const existing = fallbackLeads[existingIdx];
         savedLeadId = existing.id;
-        const incomingNote = newLead.notes || '';
-        const existingSegments = (existing.notes || '').split('|').map(x => x.trim()).filter(Boolean);
+        const noteMerge = mergeUniqueNotes(existing.notes, newLead.notes);
         let noteAddedToLog = '';
-        if (incomingNote && !existingSegments.includes(incomingNote) && !(existing.notes || '').includes(incomingNote)) {
-          existing.notes = (existing.notes ? existing.notes + ' | ' : '') + incomingNote;
-          noteAddedToLog = incomingNote;
+        if (noteMerge.addedNote) {
+          existing.notes = noteMerge.merged;
+          noteAddedToLog = noteMerge.addedNote;
           writeFallbackLeads(fallbackLeads);
         }
         savedRow = existing;

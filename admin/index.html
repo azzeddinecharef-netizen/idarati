@@ -1326,8 +1326,8 @@ function rebuildLeadHistories() {
   });
 }
 
-async function loadFromDb(silent = false) {
-  if (dbLoadInFlight) return;
+async function loadFromDb(silent = false, force = false) {
+  if (dbLoadInFlight && !force) return;
   const reqSeq = dbFetchSeq;
   const reqStart = Date.now();
   dbLoadInFlight = true;
@@ -3626,7 +3626,8 @@ function wipeAllDatabaseLeads() {
         lastDbSignature = '';
         closeDrawer();
         updateLocalUploadBadge();
-        await loadFromDb(false);
+        renderAll();
+        await loadFromDb(false, true);
         toast(lang === 'fr' ? 'Base PostgreSQL vidée définitivement.' : 'تم حذف كل البيانات وتصفير قاعدة PostgreSQL نهائياً.', 4500);
       } catch (e) {
         toast(t('tApiErr'), 5000);
@@ -3790,7 +3791,10 @@ function exportDataJSON() {
 function parseDelimitedText(text) {
   const cleanText = String(text || '').replace(/^\uFEFF/, '');
   const firstLine = cleanText.split(/\r?\n/)[0] || '';
-  const delim = (firstLine.split(';').length > firstLine.split(',').length) ? ';' : ',';
+  const tabCount = firstLine.split('\t').length - 1;
+  const semiCount = firstLine.split(';').length - 1;
+  const commaCount = firstLine.split(',').length - 1;
+  const delim = (tabCount > semiCount && tabCount > commaCount) ? '\t' : (semiCount > commaCount ? ';' : ',');
   const rows = [];
   let row = [], cell = '', inQuotes = false;
   for (let i = 0; i < cleanText.length; i++) {
@@ -3820,6 +3824,7 @@ function normalizeSheetDateString(val) {
     .replace(/^['"\s]+|['"\s]+$/g, '')
     .replace(/\u200e|\u200f|\u00a0/g, ' ')
     .replace(/\s+[àa]\s+/gi, ' ')
+    .replace(/(\d{1,2})h(\d{2})/gi, '$1:$2')
     .trim();
 }
 
@@ -3915,7 +3920,7 @@ function mapCsvRowsToLeads(rows) {
   };
   const cDate     = findCol(['horodateur', 'timestamp', 'date de réception', 'date', 'created', 'تاريخ'], 0, ['rappel', 'modif']);
   const cName     = findCol(['nom complet', 'full_name', 'full name', 'الاسم الكامل', 'الاسم', 'nom'], 1, ['sociét', 'societ', 'entreprise', 'souhait', 'company', 'الشركة']);
-  const cCompany  = findCol(['sociét', 'societ', 'entreprise', 'company', 'شركة', 'مؤسسة'], 2);
+  const cCompany  = findCol(['sociét', 'societ', 'entreprise', 'company', 'raison', 'شركة', 'مؤسسة'], 2);
   const cActivity = findCol(['activit', 'النشاط', 'نشاط'], 3);
   const cPhone    = findCol(['tél', 'tel', 'phone', 'mobile', 'هاتف', 'رقم'], 4);
   const cEmail    = findCol(['mail', 'email', 'بريد', 'إيميل'], 5);
